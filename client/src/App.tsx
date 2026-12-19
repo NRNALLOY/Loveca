@@ -1864,7 +1864,7 @@ function Catalog({
         </button>
       )}
 
-      <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+      <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7 2xl:grid-cols-9">
         {searchCardsList.map((card, i) => (
           <Fragment key={card.id}>
             {byProduct &&
@@ -2107,16 +2107,23 @@ function CardDetailModal({
   canEditDeck: boolean;
   deckName: string | null;
 }) {
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end bg-black/60 sm:items-center sm:justify-center"
+      className="card-pop-overlay fixed inset-0 z-50 flex items-end bg-black/60 sm:items-center sm:justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="カード詳細"
       onClick={onClose}
     >
       <div
-        className="max-h-[92dvh] w-full max-w-full overflow-x-clip overflow-y-auto rounded-t-2xl bg-[var(--bg)] p-4 pb-safe sm:max-w-2xl sm:rounded-2xl"
+        className="card-pop-sheet max-h-[92dvh] w-full max-w-full overflow-x-clip overflow-y-auto rounded-t-2xl bg-[var(--bg)] p-4 pb-safe sm:max-w-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 flex items-center justify-between bg-[var(--bg)] px-4 py-3">
@@ -2139,45 +2146,6 @@ function CardDetailModal({
         />
       </div>
     </div>
-  );
-}
-
-/**
- * パソコン幅（lg以上）で右側に常時表示するカード情報パネル。
- * ホバー・クリックしたカード（最後に触れたカード）を映し続ける。
- */
-function CardSidePanel({
-  deckCounts,
-  onCount,
-  canEditDeck,
-  deckName,
-}: {
-  deckCounts: Map<number, number>;
-  onCount: (card: Card, next: number) => void;
-  canEditDeck: boolean;
-  deckName: string | null;
-}) {
-  const inspectId = useInspectCardId();
-  return (
-    <aside
-      aria-label="カード情報"
-      className="sticky top-4 hidden max-h-[calc(100dvh-6.5rem)] w-[320px] shrink-0 overflow-x-clip overflow-y-auto border-l border-[var(--border)] py-1 pl-4 xl:w-[360px] lg:block"
-    >
-      {inspectId === null ? (
-        <p className="py-10 text-center text-sm leading-relaxed text-[var(--dim)]">
-カードを選ぶと詳細が表示されます
-        </p>
-      ) : (
-        <CardDetailContent
-          cardId={inspectId}
-          deckCounts={deckCounts}
-          onCount={onCount}
-          canEditDeck={canEditDeck}
-          deckName={deckName}
-          compact
-        />
-      )}
-    </aside>
   );
 }
 
@@ -23441,11 +23409,11 @@ export function App() {
     (id: number, canEdit = true) => {
       setInspectCardId(id);
       // ポップアップ表示中は、広い画面でも詳細シートを前面に出す。
-      if (!wideScreen || deckPopupOpen || viewDeckId !== null) {
+      if (!wideScreen || tab === "catalog" || deckPopupOpen || viewDeckId !== null) {
         setDetail({ id, canEdit });
       }
     },
-    [wideScreen, deckPopupOpen, viewDeckId],
+    [wideScreen, tab, deckPopupOpen, viewDeckId],
   );
 
   const setDeckCount = useCallback(
@@ -23655,16 +23623,6 @@ export function App() {
           />
         </div>
       </div>
-      {!soloBoardActive && tab === "catalog" && (
-        <CardSidePanel
-          deckCounts={deckCounts}
-          canEditDeck={editingDeck !== null}
-          deckName={editingDeck?.name ?? null}
-          onCount={(card, next) => {
-            setDeckCount(card, next);
-          }}
-        />
-      )}
     </div>
   );
 
@@ -23706,7 +23664,7 @@ export function App() {
     </nav>
   );
 
-  const detailModal = detail !== null && (!wideScreen || deckPopupOpen || viewDeckId !== null) && (
+  const detailModal = detail !== null && (!wideScreen || tab === "catalog" || deckPopupOpen || viewDeckId !== null) && (
     <CardDetailModal
       cardId={detail.id}
       deckCounts={deckCounts}
