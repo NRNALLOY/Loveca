@@ -17148,6 +17148,8 @@ function SoloPlay({
   // 能力を発動する前に「能力発動」のカットインを出し、その後で処理を始める
   // （ポップアップはカットインのあとに開く）。人が操作する能力だけが対象。
   const abilityBusyRef = useRef(false);
+  // 起動能力を始める直前の履歴位置。「やめる」でここまで戻す（使用回数も消費しない）。
+  const activatedBaseRef = useRef<number | null>(null);
   const beginAbility = useCallback(
     (label: string, run: () => void) => {
       if (abilityBusyRef.current) return;
@@ -17299,6 +17301,18 @@ function SoloPlay({
     setPlaySelection(null);
     setCheerCenterSide(null);
   }, []);
+
+  // 起動能力をやめる: 発動前の状態まで戻す（コストも使用回数も元に戻る）。
+  const canCancelActivation = (g: SoloGame) =>
+    g.activeResolution?.trigger === "activated" &&
+    activatedBaseRef.current !== null &&
+    history.length > activatedBaseRef.current;
+  const cancelActivation = useCallback(() => {
+    const base = activatedBaseRef.current;
+    if (base === null) return;
+    activatedBaseRef.current = null;
+    while (historyRef.current.length > base) undo();
+  }, [undo]);
 
   // メンバーが登場したら、そのカードを小さく弾ませて「登場」と表示する。
   const [enterFx, setEnterFx] = useState<ReadonlySet<number>>(new Set());
@@ -17752,6 +17766,16 @@ function SoloPlay({
               onClick={() => setResolutionHidden(false)}
             >
               能力解決に戻る
+            </button>
+          )}
+          {canCancelActivation(g) && (
+            <button
+              type="button"
+              aria-label="起動をやめる（コストも使用回数も元に戻ります）"
+              className={`${chipClass} border border-[var(--bad)] text-[var(--bad)]`}
+              onClick={cancelActivation}
+            >
+              起動をやめる
             </button>
           )}
         </div>
@@ -18405,6 +18429,16 @@ function SoloPlay({
             </p>
             {prompt?.kind !== "selectEnter" && (
               <div className="flex shrink-0 items-center gap-1.5">
+                {canCancelActivation(g) && (
+                  <button
+                    type="button"
+                    aria-label="起動をやめる（コストも使用回数も元に戻ります）"
+                    className="min-h-0 rounded-full border border-[var(--bad)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--bad)]"
+                    onClick={cancelActivation}
+                  >
+                    やめる
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="盤面を確認する（あとでこの能力の処理に戻れます）"
@@ -18957,11 +18991,16 @@ function SoloPlay({
           onClick={(e) => {
             e.stopPropagation();
             if (legal.length === 1) {
-              beginAbility(`「${card.name}」【起動】`, () =>
-                apply((x) =>
-                  startActivatedAbility(x, side, uid, card, zone, first.index),
-                ),
-              );
+              beginAbility(`「${card.name}」【起動】`, () => {
+                const base = historyRef.current.length;
+                if (
+                  apply((x) =>
+                    startActivatedAbility(x, side, uid, card, zone, first.index),
+                  )
+                ) {
+                  activatedBaseRef.current = base;
+                }
+              });
             } else {
               setSheet({ side, zone, uid });
             }
@@ -20348,18 +20387,23 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                             onClick={() => {
                               const target = sheet;
                               setSheet(null);
-                              beginAbility(`「${card.name}」【起動】`, () =>
-                                apply((x) =>
-                                  startActivatedAbility(
-                                    x,
-                                    target.side,
-                                    target.uid,
-                                    card,
-                                    sheetActivatedZone,
-                                    ability.index,
-                                  ),
-                                ),
-                              );
+                              beginAbility(`「${card.name}」【起動】`, () => {
+                                const base = historyRef.current.length;
+                                if (
+                                  apply((x) =>
+                                    startActivatedAbility(
+                                      x,
+                                      target.side,
+                                      target.uid,
+                                      card,
+                                      sheetActivatedZone,
+                                      ability.index,
+                                    ),
+                                  )
+                                ) {
+                                  activatedBaseRef.current = base;
+                                }
+                              });
                             }}
                           >
                             この起動能力を使う
@@ -21561,7 +21605,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           ボタン列の最後のボタンが右端に来て、戻るはそのすぐ左に並ぶ。 */}
       <div
         aria-label="進行操作"
-        className="flex min-h-[52px] shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:[text-overflow:clip] [&>p]:leading-tight"
+        className="flex min-h-[52px] shrink-0 items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:[text-overflow:clip] [&>p]:leading-tight"
       >
         {renderPendingPanel(game)}
         {renderPhaseActions(game)}
