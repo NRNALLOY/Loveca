@@ -47,3 +47,46 @@ describe("ライブ成功率", () => {
     expect(engine.liveOddsOf(g, 0)).toBeNull();
   });
 });
+
+// 検証: 全ての選び方を1通りずつ実際の判定（checkLives）にかけた結果と、計算式の結果が一致するか。
+describe("ライブ成功率の総当たり照合", () => {
+  const POOL = ["-", "-", "-", "赤1", "緑1", "青1", "桃1", "黄1", "紫1", "ALL1", "赤2", "ALL2", "橙1"];
+  function rng(seed: number) {
+    let s = seed;
+    return () => {
+      s = (s * 1664525 + 1013904223) % 4294967296;
+      return s / 4294967296;
+    };
+  }
+  function combos(n: number, k: number): number[][] {
+    const out: number[][] = [];
+    const rec = (start: number, cur: number[]) => {
+      if (cur.length === k) return void out.push([...cur]);
+      for (let i = start; i < n; i += 1) rec(i + 1, [...cur, i]);
+    };
+    rec(0, []);
+    return out;
+  }
+  test("ランダムな12組の盤面・山札で総当たりと一致する", () => {
+    const r = rng(12345);
+    for (let t = 0; t < 12; t += 1) {
+      const deckSize = 9 + Math.floor(r() * 4);
+      const blades = 2 + Math.floor(r() * 3);
+      const need = [0, 0, 0, 0, 0, 0, 0].map((_, i) => (i === 0 ? Math.floor(r() * 2) : Math.floor(r() * 2)));
+      const bhs = Array.from({ length: deckSize }, () => POOL[Math.floor(r() * POOL.length)]!);
+      const g = setup(bhs, blades, need);
+      const p = g.players[0];
+      p.heartBonus = [0, 1, 0, 0, 0, 0, 0];
+      const fast = engine.liveOddsOf(g, 0)!.low;
+      const deck = [...p.deck];
+      let good = 0;
+      const all = combos(deck.length, blades);
+      for (const idx of all) {
+        p.cheer = idx.map((i) => deck[i]!);
+        if (engine.checkLives(g, 0).success) good += 1;
+      }
+      p.cheer = [];
+      expect(fast).toBeCloseTo(good / all.length, 9);
+    }
+  });
+});
