@@ -1856,7 +1856,7 @@ function CardDetailModal({
         className="max-h-[92dvh] w-full max-w-full overflow-x-clip overflow-y-auto rounded-t-2xl bg-[var(--bg)] p-4 pb-safe sm:max-w-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-3 flex items-center justify-between bg-[var(--bg)] px-4 py-3">
+        <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 flex items-center justify-between bg-[var(--bg)] px-4 py-3">
           <span className="stage-label text-sm text-[var(--dim)]">Card Detail</span>
           <button
             type="button"
@@ -16463,6 +16463,9 @@ function heartsText(hearts: number[]): string {
   return parts.length > 0 ? parts.join(" ") : "ハートなし";
 }
 
+/** ステージのカードの幅（枠の幅・高さを基準）。ウェイト／アクティブで共通。 */
+const STAGE_CARD_WIDTH = "min(70cqw, 98cqh)";
+
 function SoloCardTile({
   card,
   faceDown = false,
@@ -16473,7 +16476,9 @@ function SoloCardTile({
   label,
   fill = false,
   rotated = false,
+  fitTurn = false,
   landscape = false,
+  wrapName = false,
 }: {
   card: Card;
   faceDown?: boolean;
@@ -16486,10 +16491,16 @@ function SoloCardTile({
   fill?: boolean;
   /** ウェイト: the card itself lies sideways (総合ルール4.3.2.2). Parent must be a size container. */
   rotated?: boolean;
+  /** 横向きにしても枠に収まる大きさで表示する（回さなくても同じ大きさ。ステージ用）。 */
+  fitTurn?: boolean;
+  /** カード名を省略せず、折り返して全部表示する（マリガンなど）。 */
+  wrapName?: boolean;
   /** 横向き枠（セットエリア・成功ライブ置き場）: ライブは回さずそのまま収める。 */
   landscape?: boolean;
 }) {
   const isLive = card.kind === "ライブ";
+  // 回転させる／回転しても収まる大きさにするカードは、枠いっぱいに画像を敷く。
+  const sized = rotated || fitTurn;
   // ライブカードは縦枠で表示する。横向きのカード画像（約88:63）を90度回し、
   // 回転後の外接矩形が縦枠の内側に完全に入る大きさまで縮める。
   // object-cover は使わない（端が切れるため）。常に全体が見える。
@@ -16521,7 +16532,7 @@ function SoloCardTile({
           ? `absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${
               landscape ? "aspect-[7/5]" : "aspect-[5/7]"
             }`
-          : rotated
+          : sized
             ? "h-full w-full"
             : "w-full"
       } ${
@@ -16562,7 +16573,7 @@ function SoloCardTile({
             style={liveImageStyle}
           />
         </span>
-      ) : fill || rotated ? (
+      ) : fill || sized ? (
         <CardImage
           size="small"
           card={card}
@@ -16582,9 +16593,11 @@ function SoloCardTile({
           {badge}
         </span>
       )}
-      {fill || rotated ? null : (
+      {fill || sized ? null : (
         <span className="block bg-[var(--surface)] px-1.5 py-1">
-          <span className="block truncate text-xs font-bold leading-tight">
+          <span
+            className={`block text-xs font-bold leading-tight ${wrapName ? "break-words" : "truncate"}`}
+          >
             {faceDown ? "（裏向き）" : card.name}
           </span>
           {sub && (
@@ -16604,15 +16617,15 @@ function SoloCardTile({
       </span>
     );
   }
-  if (!rotated) return tile;
-  // Sideways inside the slot: the portrait tile is sized so its rotated
-  // bounding box (height x width) fits the slot, then turned 90 degrees.
+  if (!sized) return tile;
+  // ウェイト（横向き）でもアクティブ（縦向き）でも同じ大きさにする。
+  // 90度回した外接矩形（高さ×幅）が枠に収まる大きさに揃え、向きだけを変える。
   return (
     <span
       className="absolute left-1/2 top-1/2 block aspect-[5/7]"
       style={{
-        width: "min(70cqw, 98cqh)",
-        transform: "translate(-50%, -50%) rotate(90deg)",
+        width: STAGE_CARD_WIDTH,
+        transform: `translate(-50%, -50%)${rotated ? " rotate(90deg)" : ""}`,
       }}
     >
       {tile}
@@ -18082,7 +18095,7 @@ function SoloPlay({
             className="max-h-[88dvh] w-full max-w-lg scroll-pt-16 overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe [overscroll-behavior:contain] sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+            <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
               <p className="min-w-0 truncate font-black">
                 {sideLabel(g, resolution.side)}「{resolution.sourceCard.name}」
                 【{TRIGGER_LABELS[resolution.trigger]}】能力
@@ -18155,7 +18168,7 @@ function SoloPlay({
           className="max-h-[88dvh] w-full max-w-lg scroll-pt-16 overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe [overscroll-behavior:contain] sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+          <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
             <p className="min-w-0 font-black">
               {sideLabel(g, resolution.side)}「{resolution.sourceCard.name}」
               【{TRIGGER_LABELS[resolution.trigger]}】能力
@@ -19083,7 +19096,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
               {m ? (
                 <>
                   <SoloCardTile
-                    fill={!m.wait}
+                    fitTurn
                     rotated={m.wait}
                     card={m.card}
                     selected={Boolean(boardInfo?.selected)}
@@ -19108,12 +19121,17 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                       className="pointer-events-none absolute z-20 flex flex-col items-start gap-0.5"
                       style={
                         m.wait
-                          ? { left: 2, bottom: 2 }
-                          : {
-                              // カード左下の角に合わせる（枠が横に広いPC幅でも離れない）。
-                              left: "calc(50% - min(50cqw, 35.714cqh) + 2px)",
+                          ? {
+                              // 横向きのカードの左下の角に合わせる。
+                              left: "calc(50% - min(49cqw, 68.6cqh) + 2px)",
                               bottom:
-                                "calc((100cqh - min(140cqw, 100cqh)) / 2 + 2px)",
+                                "calc((100cqh - min(70cqw, 98cqh)) / 2 + 2px)",
+                            }
+                          : {
+                              // 縦向きのカードの左下の角に合わせる。
+                              left: "calc(50% - min(35cqw, 49cqh) + 2px)",
+                              bottom:
+                                "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 2px)",
                             }
                       }
                     >
@@ -19136,7 +19154,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   aria-label={boardInfo.label ?? `${AREA_NAMES[area]}を選ぶ`}
                   onClick={boardInfo.onTap}
                   className="absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-[var(--accent)] bg-[var(--accent)]/15 text-[10px] font-black tracking-widest text-[var(--accent)] ring-2 ring-[var(--accent)]"
-                  style={{ width: "min(100cqw, 71.428cqh)" }}
+                  style={{ width: STAGE_CARD_WIDTH }}
                 >
                   {["LEFT", "CENTER", "RIGHT"][area]}
                 </button>
@@ -19150,7 +19168,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                       ? "border-[var(--accent)] bg-[var(--accent)]/15 ring-2 ring-[var(--accent)]"
                       : "border-[var(--border)] bg-[var(--surface2)]"
                   }`}
-                  style={{ width: "min(100cqw, 71.428cqh)" }}
+                  style={{ width: STAGE_CARD_WIDTH }}
                 >
                   {["LEFT", "CENTER", "RIGHT"][area]}
                 </button>
@@ -19158,7 +19176,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                 <div
                   aria-hidden="true"
                   className="absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-[var(--border)] text-[10px] font-bold tracking-[0.25em] text-[var(--dim)]"
-                  style={{ width: "min(100cqw, 71.428cqh)" }}
+                  style={{ width: STAGE_CARD_WIDTH }}
                 >
                   {["LEFT", "CENTER", "RIGHT"][area]}
                 </div>
@@ -19618,13 +19636,14 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   card={c.card}
                   selected={selected.has(c.uid)}
                   badge={selected.has(c.uid) ? "戻す" : undefined}
+                  wrapName
                   label={`手札の${c.card.name}を選択`}
                   onClick={() => toggleSelected(c.uid, p.hand.length)}
                 />
                 <button
                   type="button"
                   aria-label={`${c.card.name}の詳細を見る`}
-                  className="absolute bottom-1 left-1 z-10 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
+                  className="absolute left-1 top-1 z-10 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
                   onClick={(e) => {
                     e.stopPropagation();
                     onOpenCard(c.card.id);
@@ -19670,7 +19689,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
+          <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
             <p className="min-w-0 font-black">
               {sideLabel(g, pendingSide)}：成功ライブ置き場へ置くカードを1枚選んでください
             </p>
@@ -19838,7 +19857,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 -mx-4 -mt-4 mb-3 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
+          <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
             <p className="min-w-0 truncate font-black">
               {isEnergy ? "エネルギー" : card.name}
             </p>
@@ -20347,7 +20366,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
         className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 -mx-4 -mt-4 flex flex-wrap items-center gap-2 bg-[var(--surface)] px-4 py-3">
+        <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex flex-wrap items-center gap-2 bg-[var(--surface)] px-4 py-3">
           <h3 className="font-black">効果処理</h3>
           <button
             type="button"
@@ -20608,7 +20627,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-2xl bg-[var(--surface)] p-3 shadow-2xl ring-1 ring-[var(--border)]"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 -mx-3 -mt-3 flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2.5">
+          <div className="sticky -top-3 z-10 -mx-3 -mt-3 flex items-center justify-between gap-2 bg-[var(--surface)] px-3 py-2.5">
             <p className="min-w-0 truncate font-black">
               {sideLabel(g, side)}のエール（{p.cheer.length}枚）
             </p>
@@ -20681,7 +20700,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           className="max-h-[88dvh] w-full max-w-2xl overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
+          <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
             <p className="min-w-0 truncate font-black">
               {SIDE_NAMES[listZone.side]}の{zoneLabel}（{list.length}枚）
             </p>
@@ -20740,7 +20759,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           className="max-h-[88dvh] w-full max-w-2xl overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
+          <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
             <p className="min-w-0 truncate font-black">
               {SIDE_NAMES[peek.side]}のデッキ上{top.length}枚（左が一番上）
             </p>
@@ -21135,7 +21154,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           ボタン列の最後のボタンが右端に来て、戻るはそのすぐ左に並ぶ。 */}
       <div
         aria-label="進行操作"
-        className="flex min-h-[52px] shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 [&>button:nth-last-child(2)]:order-1"
+        className="flex min-h-[52px] shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:[text-overflow:clip] [&>p]:leading-tight"
       >
         {renderPendingPanel(game)}
         {renderPhaseActions(game)}
@@ -21165,7 +21184,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center gap-2 bg-[var(--surface)] px-4 py-3">
+            <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center gap-2 bg-[var(--surface)] px-4 py-3">
               <h3 className="flex-1 font-black">ログ（{game.log.length}件）</h3>
               <button
                 type="button"
@@ -21218,7 +21237,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 -mx-4 -mt-4 flex items-center gap-2 bg-[var(--surface)] px-4 py-3">
+            <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center gap-2 bg-[var(--surface)] px-4 py-3">
               <h3 className="flex-1 font-black">{feed.title}</h3>
               <button
                 type="button"
