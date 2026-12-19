@@ -199,3 +199,73 @@ textarea {
   font-family: "Dela Gothic One", "M PLUS Rounded 1c", sans-serif;
   font-weight: 400;
 }
+
+/* ===== 一人回し ステップ4: ライブ会場の演出 ===== */
+/* スポットライト: 盤面の中だけ。文字やカードの後ろ（z-index:-1）に敷く */
+.solo-spot::before,
+.solo-spot::after {
+  content: "";
+  position: absolute;
+  top: -10%;
+  width: 70%;
+  height: 130%;
+  z-index: -1;
+  pointer-events: none;
+  filter: blur(6px);
+}
+.solo-spot::before {
+  left: -8%;
+  background: linear-gradient(115deg, rgba(127, 231, 255, 0.28), rgba(127, 231, 255, 0) 62%);
+  clip-path: polygon(0 0, 22% 0, 78% 100%, 0 100%);
+  animation: spot-a 7s ease-in-out infinite alternate;
+}
+.solo-spot::after {
+  right: -8%;
+  background: linear-gradient(245deg, rgba(255, 79, 163, 0.28), rgba(255, 79, 163, 0) 62%);
+  clip-path: polygon(78% 0, 100% 0, 100% 100%, 22% 100%);
+  animation: spot-b 9s ease-in-out infinite alternate;
+}
+@keyframes spot-a { from { opacity: 0.35; } to { opacity: 1; } }
+@keyframes spot-b { from { opacity: 1; } to { opacity: 0.35; } }
+
+/* 置ける枠: ピンクに光る */
+.slot-glow {
+  box-shadow: 0 0 0 2px var(--accent), 0 0 14px 2px rgba(255, 79, 163, 0.75);
+  animation: slot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes slot-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--accent), 0 0 8px 1px rgba(255, 79, 163, 0.5); }
+  50% { box-shadow: 0 0 0 2px var(--accent), 0 0 18px 4px rgba(255, 79, 163, 0.9); }
+}
+
+/* メイン終了ボタン: ペンライトのようにピンクに光る */
+.solo-night .penlight {
+  box-shadow: 0 0 10px 2px rgba(255, 79, 163, 0.7), 0 0 22px 6px rgba(255, 79, 163, 0.35);
+  animation: penlight 1.8s ease-in-out infinite;
+}
+@keyframes penlight {
+  0%, 100% { box-shadow: 0 0 8px 1px rgba(255, 79, 163, 0.55), 0 0 16px 3px rgba(255, 79, 163, 0.25); }
+  50% { box-shadow: 0 0 14px 4px rgba(255, 79, 163, 0.95), 0 0 30px 10px rgba(255, 79, 163, 0.5); }
+}
+
+/* ステージの足元のシアンの光 */
+.solo-spot [aria-label$="のステージ"] > div::after {
+  content: "";
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: -2px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(127, 231, 255, 0.55);
+  filter: blur(5px);
+  pointer-events: none;
+}
+
+/* 動きを減らす設定の人には、動きを止めて光だけ残す */
+@media (prefers-reduced-motion: reduce) {
+  .solo-spot::before, .solo-spot::after, .slot-glow, .solo-night .penlight {
+    animation: none;
+  }
+  .solo-spot::before, .solo-spot::after { opacity: 0.7; }
+}

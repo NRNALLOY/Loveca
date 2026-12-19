@@ -18959,7 +18959,7 @@ function SoloPlay({
             やめる
           </button>
         )}
-        <button type="button" className={primaryButtonClass} onClick={() => apply((x) => endNormalPhase(x))}>
+        <button type="button" className={`${primaryButtonClass} penlight`} onClick={() => apply((x) => endNormalPhase(x))}>
           メイン終了
         </button>
       </>
@@ -19810,8 +19810,10 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                 target && !target.legal ? "opacity-60" : ""
               } ${boardInfo?.dim ? "opacity-45" : ""} ${
                 boardInfo?.highlight || waitMarked
-                  ? "ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-white"
-                  : ""
+                  ? "ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg)] slot-glow"
+                  : target?.legal
+                    ? "slot-glow"
+                    : ""
               }`}
             >
               {m ? (
@@ -20239,7 +20241,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
               />
             ) : null,
           )}
-          <span className="font-display absolute inset-x-0 bottom-1 z-10 text-center text-2xl leading-none text-[var(--text)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:text-3xl">
+          <span className="font-display absolute bottom-1 left-1/2 z-10 -translate-x-1/2 rounded-md bg-[var(--bg)]/75 px-1.5 py-0.5 text-center text-2xl leading-none text-[var(--text)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:text-3xl">
             {p.deck.length}
           </span>
           <span className="absolute inset-x-0 top-0 z-10 text-center text-[10px] leading-none text-[var(--dim)]">山札</span>
@@ -20293,7 +20295,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
               );
             })
           )}
-          <span className="font-display absolute inset-x-0 bottom-1 z-10 text-center text-2xl leading-none text-[var(--text)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:text-3xl">
+          <span className="font-display absolute bottom-1 left-1/2 z-10 -translate-x-1/2 rounded-md bg-[var(--bg)]/75 px-1.5 py-0.5 text-center text-2xl leading-none text-[var(--text)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:text-3xl">
             {p.waiting.length}
           </span>
           <span className="absolute inset-x-0 top-0 z-10 text-center text-[10px] leading-none text-[var(--dim)]">控え室</span>
@@ -20363,7 +20365,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     return (
       <section
         aria-label={`${SIDE_NAMES[side]}の盤面`}
-        className="grid min-h-0 gap-1 overflow-hidden bg-[var(--bg)] px-1.5 py-1"
+        className={`grid min-h-0 gap-1 overflow-hidden bg-[var(--bg)] px-1.5 py-1 ${mine ? "solo-spot relative isolate" : ""}`}
         style={{
           flexGrow: wideScreen ? (mine ? 1.9 : 0.55) : mine ? 1.3 : 0.7,
           flexBasis: 0,
