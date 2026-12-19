@@ -1281,6 +1281,7 @@ function Catalog({
   const [abilityTags, setAbilityTags] = useState<string[]>([]);
   // 商品（収録パック）ごとに見出しで区切って表示する。
   const [byProduct, setByProduct] = useState(true);
+  const [searchTab, setSearchTab] = useState<"detail" | "ability">("detail");
   // Minimum hearts per color (member possessed / live required), 桃/赤/黄/緑/青/紫 order (0 = 指定なし).
   const [heartMins, setHeartMins] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   // 詳細検索（絞り込みパネル）は開閉せず、最初から固定で表示する。
@@ -1471,14 +1472,113 @@ function Catalog({
         aria-label="詳細検索"
         className="mt-3 grid grid-cols-2 gap-3 border-y border-[var(--border)] py-3 sm:grid-cols-3"
       >
-          <h2 className="col-span-2 text-sm font-black sm:col-span-3">
-            詳細検索
+          <div
+            role="tablist"
+            aria-label="検索の種類"
+            className="col-span-2 flex items-center gap-2 sm:col-span-3"
+          >
+            {(
+              [
+                ["detail", "詳細検索"],
+                ["ability", "能力検索"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={searchTab === key}
+                onClick={() => setSearchTab(key)}
+                className={`min-h-9 rounded-full px-4 py-1.5 text-sm font-black ${
+                  searchTab === key
+                    ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                    : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
+                }`}
+              >
+                {label}
+                {key === "ability" && abilityTags.length > 0 ? `（${abilityTags.length}）` : ""}
+              </button>
+            ))}
             {activeFilterCount > 0 ? (
-              <span className="ml-2 text-xs font-bold text-[var(--accent)]">
+              <span className="text-xs font-bold text-[var(--accent)]">
                 {activeFilterCount}件適用中
               </span>
             ) : null}
-          </h2>
+          </div>
+          {searchTab === "ability" ? (
+            <>
+          <div className="col-span-2 sm:col-span-3">
+            <p className="text-xs font-bold text-[var(--dim)]">
+              能力（効果の種類）— 選んだものをすべて持つカードを表示
+              {abilityTags.length > 0 ? (
+                <span className="ml-2 font-black text-[var(--accent)]">
+                  {abilityTags.join("＋")}を選択中
+                </span>
+              ) : null}
+            </p>
+            <div
+              className="mt-1.5 flex flex-wrap gap-1.5"
+              role="group"
+              aria-label="能力の種類で絞り込む（複数選択可、選んだものをすべて持つカード）"
+            >
+              {ABILITY_TRIGGER_FILTERS.map(({ tag, icon }) => {
+                const active = abilityTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${tag}の能力で絞り込む`}
+                    onClick={() =>
+                      setAbilityTags((prev) =>
+                        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+                      )
+                    }
+                    className={`flex min-h-9 items-center rounded-lg px-1.5 py-1 ${
+                      active
+                        ? "bg-[var(--surface2)] ring-2 ring-[var(--accent)]"
+                        : "border border-[var(--border)] bg-[var(--surface)] opacity-70"
+                    }`}
+                  >
+                    <img
+                      src={`./icons/trigger-${icon}.png`}
+                      alt={tag}
+                      draggable={false}
+                      className="block h-6 w-auto"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="効果の内容で絞り込む（複数選択可）">
+              {ABILITY_EFFECT_FILTERS.map((tag) => {
+                const active = abilityTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setAbilityTags((prev) =>
+                        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+                      )
+                    }
+                    className={`min-h-8 rounded-full px-2.5 py-1 text-xs font-black ${
+                      active
+                        ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                        : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
+                    }`}
+                  >
+                    {tagLabel(tag)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+            </>
+          ) : (
+            <>
           <div className="col-span-2 sm:col-span-3">
             <p className="text-xs font-bold text-[var(--dim)]">
               所持・要求ハート（メンバー／ライブ）— 色ごとに個数を指定
@@ -1595,75 +1695,6 @@ function Catalog({
             </div>
           </div>
 
-          <div className="col-span-2 sm:col-span-3">
-            <p className="text-xs font-bold text-[var(--dim)]">
-              能力（効果の種類）— 選んだものをすべて持つカードを表示
-              {abilityTags.length > 0 ? (
-                <span className="ml-2 font-black text-[var(--accent)]">
-                  {abilityTags.join("＋")}を選択中
-                </span>
-              ) : null}
-            </p>
-            <div
-              className="mt-1.5 flex flex-wrap gap-1.5"
-              role="group"
-              aria-label="能力の種類で絞り込む（複数選択可、選んだものをすべて持つカード）"
-            >
-              {ABILITY_TRIGGER_FILTERS.map(({ tag, icon }) => {
-                const active = abilityTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={`${tag}の能力で絞り込む`}
-                    onClick={() =>
-                      setAbilityTags((prev) =>
-                        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
-                      )
-                    }
-                    className={`flex min-h-9 items-center rounded-lg px-1.5 py-1 ${
-                      active
-                        ? "bg-[var(--surface2)] ring-2 ring-[var(--accent)]"
-                        : "border border-[var(--border)] bg-[var(--surface)] opacity-70"
-                    }`}
-                  >
-                    <img
-                      src={`./icons/trigger-${icon}.png`}
-                      alt={tag}
-                      draggable={false}
-                      className="block h-6 w-auto"
-                    />
-                  </button>
-                );
-              })}
-            </div>
-            <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="効果の内容で絞り込む（複数選択可）">
-              {ABILITY_EFFECT_FILTERS.map((tag) => {
-                const active = abilityTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      setAbilityTags((prev) =>
-                        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
-                      )
-                    }
-                    className={`min-h-8 rounded-full px-2.5 py-1 text-xs font-black ${
-                      active
-                        ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                        : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
-                    }`}
-                  >
-                    {tagLabel(tag)}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
             ユニット
             <select
@@ -1746,6 +1777,8 @@ function Catalog({
               ))}
             </select>
           </label>
+            </>
+          )}
           <button
             type="button"
             onClick={resetSearch}
