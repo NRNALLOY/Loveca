@@ -16043,6 +16043,22 @@ function moveSuccessLive(g: SoloGame, side: Side, uid: number) {
   fireAutoEvent(g, { type: "successPlaced", side, uid: slot.uid });
 }
 
+/** 成功ライブ置き場へ置かず、このターンの移動を見送る（残りライブはターン終了で控え室へ）。 */
+function skipSuccessLive(g: SoloGame, side: Side) {
+  assertNoPendingAbilities(g);
+  if (
+    g.phase !== "judgment" ||
+    !g.judgment ||
+    !g.judgment.determined ||
+    g.judgment.pending[0] !== side
+  ) {
+    throw new Error("成功ライブの移動を見送れるのは、勝敗判定で勝利したプレイヤーの番だけです");
+  }
+  g.judgment.pending = g.judgment.pending.filter((s) => s !== side);
+  g.actor = g.judgment.pending[0] ?? g.first;
+  soloLog(g, `${sideLabel(g, side)}: 成功ライブ置き場にカードを置かない（残りは控え室へ）`);
+}
+
 /** ターン終了処理: 残りライブとエールを控え室へ、先攻交代、勝利判定、次ターン。 */
 function finishTurn(g: SoloGame) {
   assertNoPendingAbilities(g);
@@ -17030,6 +17046,7 @@ function SoloPlay({
   const [resolutionTextOpen, setResolutionTextOpen] = useState(false);
   // 成功ライブへ置くカードの選択モーダル。
   const [successPickOpen, setSuccessPickOpen] = useState(false);
+  const [skipSuccessAsk, setSkipSuccessAsk] = useState(false);
   // メンバー登場: 確認シートではなく、手札で選んだメンバーを
   // 登場エリア（バトンタッチならバトン元のメンバー）にタッチして出す。
   const [playSelection, setPlaySelection] = useState<{
@@ -17258,6 +17275,7 @@ function SoloPlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playSelection]);
 
+  const [milledQueue, setMilledQueue] = useState<Array<{ side: Side; cards: Card[] }>>([]);
   const stageUidsRef = useRef<Set<number> | null>(null);
   const drawSuppressRef = useRef(false);
   const apply = useCallback((fn: (g: SoloGame) => void, silent = false): boolean => {
@@ -17277,6 +17295,19 @@ function SoloPlay({
       historyRef.current = [...historyRef.current, current];
       setHistory(historyRef.current);
     }
+    // 山札から控え室へ移動したカードがあれば、結果をポップアップで確認できるようにする。
+    const milled: Array<{ side: Side; cards: Card[] }> = [];
+    for (const side of [0, 1] as Side[]) {
+      const before = current.players[side];
+      const after = next.players[side];
+      const deckUids = new Set(before.deck.map((c) => c.uid));
+      const waitingBefore = new Set(before.waiting.map((c) => c.uid));
+      const moved = after.waiting.filter(
+        (c) => deckUids.has(c.uid) && !waitingBefore.has(c.uid),
+      );
+      if (moved.length > 0) milled.push({ side, cards: moved.map((c) => c.card) });
+    }
+    if (milled.length > 0) setMilledQueue((q) => [...q, ...milled]);
     gameRef.current = next;
     setGame(next);
     setNotice("");
@@ -17300,6 +17331,7 @@ function SoloPlay({
     setLiveTap(null);
     setPlaySelection(null);
     setCheerCenterSide(null);
+    setMilledQueue([]);
   }, []);
 
   // 起動能力をやめる: 発動前の状態まで戻す（コストも使用回数も元に戻る）。
@@ -18874,6 +18906,13 @@ function SoloPlay({
               控え室から選ぶ
             </button>
           )}
+          <button
+            type="button"
+            className={subButtonClass}
+            onClick={() => setSkipSuccessAsk(true)}
+          >
+            置かない
+          </button>
         </>
       );
     }
@@ -18975,7 +19014,7 @@ function SoloPlay({
       if (!first) return null;
       // 起動できるときは、カードの下側に「起動」ボタンを出す。
       const stageMember = zone === "stage" ? p.stage.find((m) => m?.uid === uid) : null;
-      const bottom =
+      const top =
         zone === "stage"
           ? stageMember?.wait
             ? "calc((100cqh - min(70cqw, 98cqh)) / 2 + 4px)"
@@ -18986,8 +19025,8 @@ function SoloPlay({
           type="button"
           aria-label={`${card.name}の起動能力を使う`}
           title="起動能力を使う"
-          className="absolute left-1/2 z-30 min-h-0 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--cyan)] px-3 py-1 text-xs font-black leading-none text-white shadow-lg ring-2 ring-white/80"
-          style={{ bottom }}
+          className="absolute left-1/2 z-30 min-h-0 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--cyan)] px-3 py-1 text-2xl font-black leading-none text-white shadow-lg ring-2 ring-white/80"
+          style={{ top }}
           onClick={(e) => {
             e.stopPropagation();
             if (legal.length === 1) {
@@ -19189,16 +19228,19 @@ function SoloPlay({
             playSelection?.side === side && playSelection.uid === c.uid;
           const canSelectPlay =
             isActor && g.phase === "normal" && c.card.kind === "メンバー";
+          // ライブカードは横向き（横長）で表示する。
+          const liveCard = c.card.kind === "ライブ";
+          const handLiveCount = p.hand.filter((x) => x.card.kind === "ライブ").length;
           return (
             <div
               key={c.uid}
               data-hand-uid={c.uid}
               style={{
-                width: "var(--hw)",
+                width: liveCard ? "calc(var(--hw) * 1.4)" : "var(--hw)",
                 marginLeft:
                   handIndex === 0
                     ? 0
-                    : `min(6px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
+                    : `min(6px, calc((100cqw - (${p.hand.length} + ${0.4 * handLiveCount}) * var(--hw)) / ${p.hand.length - 1}))`,
               }}
               className={`relative h-full shrink-0 [container-type:size] hover:z-20 ${
                 isPlaying || (selecting && selected.has(c.uid)) ? "z-20" : ""
@@ -19207,6 +19249,7 @@ function SoloPlay({
               {/* 手札はカード画像のみ。テキスト・数値の重ね表示はしない。 */}
               <SoloCardTile
                 fill
+                landscape={liveCard}
                 card={c.card}
                 selected={
                   (selecting && selected.has(c.uid)) ||
@@ -19262,8 +19305,12 @@ function SoloPlay({
                   className="absolute z-30 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
                   style={{
                     // カード枠（スロット中央の5:7）の左下角に合わせる。
-                    left: "calc(50% - min(50cqw, 35.714cqh) + 4px)",
-                    bottom: "calc((100% - min(140cqw, 100cqh)) / 2 + 4px)",
+                    left: liveCard
+                      ? "calc(50% - min(50cqw, 70cqh) + 4px)"
+                      : "calc(50% - min(50cqw, 35.714cqh) + 4px)",
+                    bottom: liveCard
+                      ? "calc((100% - min(71.4cqw, 100cqh)) / 2 + 4px)"
+                      : "calc((100% - min(140cqw, 100cqh)) / 2 + 4px)",
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -19464,7 +19511,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                     return (
                       <span
                         aria-label={`効果で変化: ${chips.map((c) => c.text).join("、")}`}
-                        className="pointer-events-none absolute z-20 flex max-w-[60%] flex-col items-start gap-0.5"
+                        className="pointer-events-none absolute z-20 flex max-w-[96%] flex-col items-start gap-0.5"
                         style={
                           m.wait
                             ? {
@@ -19480,7 +19527,8 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         {chips.map((c) => (
                           <span
                             key={c.key}
-                            className={`whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-black leading-tight shadow ring-1 ring-black/30 ${
+                            style={{ fontSize: "min(30px, 17cqw)" }}
+                            className={`whitespace-nowrap rounded-full px-1.5 py-px font-black leading-tight shadow ring-1 ring-black/30 ${
                               c.tone === "up"
                                 ? "bg-white text-black"
                                 : "bg-[var(--bad)] text-white"
@@ -20110,6 +20158,83 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             </button>
           </div>
         </section>
+      </div>
+    );
+  };
+
+  const renderMilled = (g: SoloGame) => {
+    const item = milledQueue[0];
+    if (!item) return null;
+    return (
+      <div
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="山札から控え室へ移動したカード"
+      >
+        <div className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-[var(--surface)] p-4">
+          <p className="font-black">
+            {sideLabel(g, item.side)}：山札から控え室へ {item.cards.length}枚 移動しました
+          </p>
+          <div className="mt-3 grid min-h-0 flex-1 grid-cols-4 gap-2 overflow-y-auto sm:grid-cols-5">
+            {item.cards.map((c, i) => (
+              <SoloCardTile key={`${c.id}-${i}`} card={c} label={c.name} wrapName />
+            ))}
+          </div>
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              className="rounded-xl bg-[var(--accent)] px-5 py-2 font-black text-[var(--on-accent)]"
+              onClick={() => setMilledQueue((q) => q.slice(1))}
+            >
+              確認した
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderSkipSuccessAsk = (g: SoloGame) => {
+    if (!skipSuccessAsk) return null;
+    const side = g.phase === "judgment" ? g.judgment?.pending[0] : undefined;
+    if (side === undefined) return null;
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="成功ライブに置かない確認"
+        onClick={() => setSkipSuccessAsk(false)}
+      >
+        <div
+          className="w-full max-w-sm rounded-2xl bg-[var(--surface)] p-4"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <p className="font-black">成功ライブ置き場にカードを置きませんか？</p>
+          <p className="mt-2 text-sm text-[var(--dim)]">
+            置かない場合、ライブ置き場のカードはターン終了時にすべて控え室へ行きます。
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              className="rounded-xl bg-[var(--surface2)] px-4 py-2 font-black"
+              onClick={() => setSkipSuccessAsk(false)}
+            >
+              キャンセル
+            </button>
+            <button
+              type="button"
+              className="rounded-xl bg-[var(--accent)] px-4 py-2 font-black text-white"
+              onClick={() => {
+                setSkipSuccessAsk(false);
+                apply((x) => skipSuccessLive(x, side));
+              }}
+            >
+              置かないで確定
+            </button>
+          </div>
+        </div>
       </div>
     );
   };
@@ -21387,8 +21512,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
 
   const smallButtonClass =
     "min-h-0 shrink-0 rounded-full bg-[var(--surface2)] px-2.5 py-1.5 text-xs font-black disabled:opacity-40";
-  const effectAvailable =
-    game.phase !== "mulligan" && game.phase !== "finished";
   const phaseShort =
     game.phase === "mulligan"
       ? "マリガン"
@@ -21489,30 +21612,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             {syncing ? "更新中…" : "⚠"}
           </button>
         )}
-        <button
-          type="button"
-          aria-pressed={effectMode}
-          aria-label={`効果処理${effectMode ? "ON" : "OFF"}`}
-          disabled={!effectAvailable}
-          className={`min-h-0 shrink-0 rounded-full px-2 py-1.5 text-xs font-black disabled:opacity-40 ${
-            effectMode
-              ? "bg-[var(--accent)] text-[var(--on-accent)]"
-              : "bg-[var(--surface2)]"
-          }`}
-          onClick={() => {
-            const next = !effectMode;
-            setEffectMode(next);
-            if (next) {
-              setAssistSide(game.actor);
-              setNotice("効果処理ON（フェイズが変わるとOFF）");
-            } else {
-              setShowAssist(false);
-              setNotice("");
-            }
-          }}
-        >
-          効果{effectMode ? "ON" : "OFF"}
-        </button>
         {effectMode && (
           <button
             type="button"
@@ -21723,6 +21822,8 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       {renderCheerCenter(game)}
       {renderSheet(game)}
       {renderSuccessPick(game)}
+      {renderSkipSuccessAsk(game)}
+      {renderMilled(game)}
       {renderMulliganScreen(game)}
       {renderOrderPrompt(game)}
       {cutIn && (
