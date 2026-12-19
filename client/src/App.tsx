@@ -396,7 +396,7 @@ const BLADE_HEART_OPTIONS: BladeHeartOption[] = [
   { value: "橙", label: "橙ブレードハート", short: "橙", image: bladeHeartOrangeImage },
   { value: "ALL", label: "ALLブレードハート（どの色でも）", short: "ALL", image: bladeHeartAllImage },
   { value: "スコア", label: "スコアブレードハート", short: "スコア", image: "./icons/score.png" },
-  { value: "ドロー", label: "ドローブレードハート", short: "ドロー", image: "./icons/draw.png" },
+  { value: "ドロー", label: "ドローブレードハート", short: "ドロー", glyph: "draw" },
   { value: "無", label: "無色ブレードハート", short: "無色", image: bladeHeartColorlessImage },
   { value: "none", label: "ブレードハートなし", short: "なし", slash: true },
 ];
@@ -573,7 +573,7 @@ function renderCardText(text: string): ReactNode {
     .replace(/\[heart0([0-6])\]/g, (_m, n: string) => `\uE001h${n}\uE002`)
     .replace(/\[heart0\]/g, "\uE001h0\uE002")
     .replace(/\[ALLハート\]/g, "\uE001sheart-all\uE002")
-    .replace(/\[ドロー\]/g, "\uE001sdraw\uE002")
+    .replace(/\[ドロー\]/g, "\uE001bドロー\uE002")
     .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => `\uE001b${color}\uE002`)
     .replace(/\[ALLブレード\]/g, "\uE001bALL\uE002")
     .replace(/\[ブレード\]/g, BLADE_MARK)
