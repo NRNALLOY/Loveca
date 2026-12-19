@@ -17744,7 +17744,7 @@ function SoloPlay({
   const [setupMode, setSetupMode] = useState<SoloMode>("solo");
   const [showRecords, setShowRecords] = useState(false);
   // AIシミュレーションを「まとめて」回す回数と、その進み具合。
-  const [simCount, setSimCount] = useState(1);
+  const [simCount, setSimCount] = useState(10);
   const [batch, setBatch] = useState<BatchProgress | null>(null);
   const batchCancelRef = useRef(false);
   // AIの自動アクションで増えたログを、行動単位で確認するための表示。
@@ -22701,7 +22701,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
             })}
             {setupMode === "sim" && (
               <div>
-                <span className="text-sm font-black">回数</span>
+                <span className="text-sm font-black">対戦の回数（勝率を出すなら10回以上）</span>
                 <div className="mt-1 grid grid-cols-4 gap-2" role="group" aria-label="シミュレーションの回数を選ぶ">
                   {[1, 10, 50, 100].map((n) => (
                     <button
@@ -22715,14 +22715,14 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                           : "border-[var(--border)] bg-[var(--surface)]"
                       }`}
                     >
-                      {n}回
+                      {n === 1 ? "1回（見る）" : `${n}回`}
                     </button>
                   ))}
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                   {simCount === 1
-                    ? "1回は、1手ずつ画面で見られます。"
-                    : "2回以上は、画面を見せずに続けて対戦し、勝率をまとめます。"}
+                    ? "1回だけ、AI同士の対戦を1手ずつ画面で眺めます。"
+                    : `画面は見せずに${simCount}回続けて対戦し、勝率をまとめます（数秒で終わります）。`}
                 </p>
               </div>
             )}
