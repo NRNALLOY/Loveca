@@ -17,6 +17,12 @@ import {
 } from "@tanstack/react-query";
 import { OneScreen, SafeAreaTopScrim } from "./local/ui";
 import { actionFields } from "./local/fields";
+import {
+  clearSoloHistory,
+  loadSoloHistory,
+  saveSoloSnapshot,
+  trimSoloHistory,
+} from "./local/soloHistory";
 import { api, type ApiResponse } from "./api";
 import {
   abilityTextLabel,
@@ -16698,9 +16704,8 @@ function SoloCardPager({
 }
 
 const SOLO_STORAGE_KEY = "loveca-solo-game-v1";
+// 旧版は戻る履歴を localStorage に入れていた。今は IndexedDB に入れるので、古い分は消す。
 const SOLO_HISTORY_KEY = "loveca-solo-history-v1";
-/** 戻るで戻れるアクション数。 */
-const SOLO_UNDO_LIMIT = 5;
 
 function buildPlayer(
   deckName: string,
@@ -16895,29 +16900,36 @@ function SoloPlay({
   useEffect(() => {
     onGameActiveChange?.(game !== null);
   }, [game, onGameActiveChange]);
-  // 戻る履歴は直近5アクション分を保持し、再読み込みしても戻れるよう保存する。
-  const [history, setHistory] = useState<SoloGame[]>(() => {
-    try {
-      const raw = localStorage.getItem(SOLO_HISTORY_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed)
-        ? (parsed as SoloGame[]).slice(-SOLO_UNDO_LIMIT)
-        : [];
-    } catch {
-      return [];
-    }
-  });
+  // 戻る履歴は回数の制限なく保持し、再読み込みしても戻れるよう
+  // ブラウザの IndexedDB に1アクションずつ保存する。
+  const [history, setHistory] = useState<SoloGame[]>([]);
   const historyRef = useRef<SoloGame[]>(history);
   const gameRef = useRef<SoloGame | null>(game);
   const clearHistory = useCallback(() => {
     historyRef.current = [];
     setHistory([]);
+    void clearSoloHistory();
+  }, []);
+  // 起動時に、前回の続きの履歴を読み戻す（操作が先に始まっていたら上書きしない）。
+  useEffect(() => {
     try {
       localStorage.removeItem(SOLO_HISTORY_KEY);
     } catch {
-      // 保存できなくても対戦は続けられる。
+      // 旧データの掃除に失敗しても問題ない。
     }
+    let cancelled = false;
+    void loadSoloHistory<SoloGame>().then((saved) => {
+      if (cancelled || historyRef.current.length > 0) return;
+      if (!gameRef.current) {
+        void clearSoloHistory();
+        return;
+      }
+      historyRef.current = saved;
+      setHistory(saved);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
   const [notice, setNotice] = useState("");
   const [starting, setStarting] = useState(false);
@@ -17009,18 +17021,6 @@ function SoloPlay({
       // 保存できなくても対戦は続けられる。
     }
   }, [game]);
-
-  useEffect(() => {
-    try {
-      if (game && history.length > 0) {
-        localStorage.setItem(SOLO_HISTORY_KEY, JSON.stringify(history));
-      } else if (!game) {
-        localStorage.removeItem(SOLO_HISTORY_KEY);
-      }
-    } catch {
-      // 保存できなくても対戦は続けられる。
-    }
-  }, [game, history]);
 
   const phaseKey = game
     ? `${game.turn}-${game.phase}-${game.actor}-${game.perfStep}`
@@ -17123,11 +17123,9 @@ function SoloPlay({
       setNotice(e instanceof Error ? e.message : "その操作はできません");
       return false;
     }
-    // 直近5アクション分だけ戻れるよう履歴を保持する。
-    historyRef.current = [
-      ...historyRef.current.slice(-(SOLO_UNDO_LIMIT - 1)),
-      current,
-    ];
+    // 戻る履歴は回数の制限なし（1アクションずつ保存する）。
+    void saveSoloSnapshot(historyRef.current.length, current);
+    historyRef.current = [...historyRef.current, current];
     setHistory(historyRef.current);
     gameRef.current = next;
     setGame(next);
@@ -17139,6 +17137,7 @@ function SoloPlay({
     const prev = historyRef.current[historyRef.current.length - 1];
     if (!prev) return;
     historyRef.current = historyRef.current.slice(0, -1);
+    void trimSoloHistory(historyRef.current.length);
     setHistory(historyRef.current);
     gameRef.current = prev;
     setGame(prev);
@@ -18242,10 +18241,6 @@ function SoloPlay({
     );
   };
 
-  /** 手札上の操作行が手番プレイヤーの盤面に出るか（出る場合は中央バーに出さない）。 */
-  const mainActionsInBoard = (g: SoloGame) =>
-    soloModeOf(g) !== "solo" || g.actor === 0;
-
   const renderPhaseActions = (g: SoloGame) => {
     const mode = soloModeOf(g);
     const autoOpp = isAiControlled(g, g.actor);
@@ -18447,9 +18442,6 @@ function SoloPlay({
           </button>
         );
       }
-      // 手札の上の操作行（renderPlayer 内）に出す。盤面が描画されない
-      // 場合だけ中央バーにフォールバックする。
-      if (mainActionsInBoard(g)) return null;
       return renderMainActions(g);
     }
     if (g.phase === "liveSet") {
@@ -19361,21 +19353,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     // 盤面全体の大きさは常に一定（外枠は不変）。その中で相手の盤面を
     // 小さくし、自分の盤面を広げる。自分の手札行は従来の約1.5倍の厚さ。
     // セットエリアは両者とも中央寄り（相手はステージの下、自分はステージの上）。
-    // メインフェイズ中は手番側の手札のすぐ上に操作行（メイン終了など）を
-    // 出す。行の高さ36pxはステージ行（1fr）から差し引かれ、外枠・
-    // 手札行・セット行の大きさは変わらない。
-    const showMainBar =
-      side === g.actor &&
-      g.phase === "normal" &&
-      !g.activeResolution &&
-      pendingList(g).length === 0 &&
-      !isAiControlled(g, side) &&
-      (mine || !hideHand);
-    const mainBar = showMainBar ? (
-      <div className="flex min-h-0 items-center gap-2 overflow-hidden px-0.5">
-        {renderMainActions(g)}
-      </div>
-    ) : null;
     return (
       <section
         aria-label={`${SIDE_NAMES[side]}の盤面`}
@@ -19385,32 +19362,22 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           flexBasis: 0,
           gridTemplateRows: wideScreen
             ? mine
-              ? showMainBar
-                ? "24px minmax(80px, 20%) minmax(0, 1fr) 36px minmax(150px, 40%)"
-                : "24px minmax(80px, 20%) minmax(0, 1fr) minmax(150px, 40%)"
+              ? "24px minmax(80px, 20%) minmax(0, 1fr) minmax(150px, 40%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(54px, 22%)"
-                : showMainBar
-                  ? "24px 36px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
-                  : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
+                : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
             : mine
-              ? showMainBar
-                ? "24px minmax(42px, 16%) minmax(0, 1fr) 36px minmax(104px, 24%)"
-                : "24px minmax(42px, 16%) minmax(0, 1fr) minmax(104px, 24%)"
+              ? "24px minmax(42px, 16%) minmax(0, 1fr) minmax(104px, 24%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(46px, 19%)"
-                : showMainBar
-                  ? "24px 36px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)"
-                  : "24px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)",
+                : "24px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)",
         }}
       >
         {summary}
-        {!mine && mainBar}
         {!mine && !hideHand && handRow}
         {mine && setRow}
         {stageWrap}
         {!mine && setRow}
-        {mine && mainBar}
         {mine && handRow}
       </section>
     );
@@ -19594,6 +19561,67 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
   };
 
   // 成功ライブ置き場へ置くカードを選ぶモーダル（盤面タップでも選べる）。
+  // マリガンは盤面とは別の全画面で行う。手札6枚を大きく並べ、戻すカードを
+  // タップして選び、確定ボタンは右下に置く。
+  const renderMulliganScreen = (g: SoloGame) => {
+    if (g.phase !== "mulligan" || g.activeResolution) return null;
+    if (isAiControlled(g, g.actor)) return null;
+    const p = g.players[g.actor];
+    return (
+      <div
+        className="fixed inset-0 z-40 flex flex-col bg-[var(--surface)] text-[var(--text)]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="マリガン"
+      >
+        <div className="shrink-0 px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
+          <h3 className="text-lg font-black">{sideLabel(g, g.actor)}のマリガン</h3>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+            引き直したいカードをタップして選び、右下のボタンで確定します。選ばなければ「キープ」です。
+          </p>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-2">
+          <div className="mx-auto grid max-w-2xl grid-cols-3 gap-2 sm:gap-3">
+            {p.hand.map((c) => (
+              <div key={c.uid} className="relative min-w-0">
+                <SoloCardTile
+                  card={c.card}
+                  selected={selected.has(c.uid)}
+                  badge={selected.has(c.uid) ? "戻す" : undefined}
+                  label={`手札の${c.card.name}を選択`}
+                  onClick={() => toggleSelected(c.uid, p.hand.length)}
+                />
+                <button
+                  type="button"
+                  aria-label={`${c.card.name}の詳細を見る`}
+                  className="absolute bottom-1 left-1 z-10 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenCard(c.card.id);
+                  }}
+                >
+                  詳細
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),12px)]">
+          <span className="min-w-0 flex-1 truncate text-sm font-bold text-[var(--dim)]">
+            {selected.size > 0 ? `${selected.size}枚を戻す` : "戻すカードなし"}
+          </span>
+          <button
+            type="button"
+            className={primaryButtonClass}
+            onClick={() => apply((x) => confirmMulligan(x, x.actor, [...selected]))}
+          >
+            {selected.size > 0 ? `${selected.size}枚戻して確定` : "キープ"}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const renderSuccessPick = (g: SoloGame) => {
     if (!successPickOpen || g.phase !== "judgment") return null;
     const pendingSide = g.judgment?.pending[0];
@@ -20997,15 +21025,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
         )}
         <button
           type="button"
-          aria-label={`戻る（${history.length}アクションまで戻せます）`}
-          className={smallButtonClass}
-          onClick={undo}
-          disabled={history.length === 0}
-        >
-          ↩ {history.length}/{SOLO_UNDO_LIMIT}
-        </button>
-        <button
-          type="button"
           className={smallButtonClass}
           onClick={() => setShowLog(true)}
         >
@@ -21035,11 +21054,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       {soloModeOf(game) !== "solo" && renderPlayer(game, 1)}
 
       {/* 中央バーは高さ固定。指示は1行、ハート集計とエール確認を添える。 */}
-      <div className="flex h-[68px] shrink-0 flex-col justify-center gap-1 overflow-hidden border-y border-[var(--border)] px-2 py-1">
-        <div className="flex min-h-[30px] items-center gap-2">
-          {renderPendingPanel(game)}
-          {renderPhaseActions(game)}
-        </div>
+      <div className="flex h-[34px] shrink-0 flex-col justify-center overflow-hidden border-y border-[var(--border)] px-2 py-1">
         <div
           className="flex items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [touch-action:pan-x_pan-y] [&::-webkit-scrollbar]:hidden"
           aria-label={`${SIDE_NAMES[game.actor]}の所有ハート集計`}
@@ -21085,6 +21100,25 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       </div>
 
       {renderPlayer(game, 0)}
+
+      {/* 進行ボタンは必ず右下。その左隣に「戻る」（回数の制限なし）を置く。
+          ボタン列の最後のボタンが右端に来て、戻るはそのすぐ左に並ぶ。 */}
+      <div
+        aria-label="進行操作"
+        className="flex min-h-[52px] shrink-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 [&>button:nth-last-child(2)]:order-1"
+      >
+        {renderPendingPanel(game)}
+        {renderPhaseActions(game)}
+        <button
+          type="button"
+          aria-label={`戻る（${history.length}アクション前まで戻せます）`}
+          className={`${smallButtonClass} shrink-0`}
+          onClick={undo}
+          disabled={history.length === 0}
+        >
+          ↩ 戻る
+        </button>
+      </div>
 
       {renderAssist(game)}
       {renderResolution(game)}
@@ -21189,6 +21223,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       {renderCheerCenter(game)}
       {renderSheet(game)}
       {renderSuccessPick(game)}
+      {renderMulliganScreen(game)}
       {renderListModal(game)}
       {renderPeek(game)}
       </div>
