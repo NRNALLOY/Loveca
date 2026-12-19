@@ -531,13 +531,13 @@ function renderCardText(text: string): ReactNode {
   const replaced = text
     .replace(/\[heart0([0-6])\]/g, (_m, n: string) => `\uE001h${n}\uE002`)
     .replace(/\[heart0\]/g, "\uE001h0\uE002")
-    .replace(/\[ALLハート\]/g, "🌈")
+    .replace(/\[ALLハート\]/g, "\uE001sheart-all\uE002")
+    .replace(/\[ドロー\]/g, "\uE001sdraw\uE002")
     .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => `\uE001b${color}\uE002`)
     .replace(/\[ALLブレード\]/g, "\uE001bALL\uE002")
     .replace(/\[ブレード\]/g, BLADE_MARK)
     .replace(/\[スコア\]/g, "\uE001sscore\uE002")
     .replace(/[【\[]ターン([12])回[】\]]/g, (_m, n: string) => `\uE001sturn${n}\uE002`)
-    .replace(/\[ドロー\]/g, "🃏")
     .replace(/\[E\]/g, "⚡");
   const TRIGGER_ICONS: Record<string, string> = {
     登場: "toujou",
@@ -562,7 +562,15 @@ function renderCardText(text: string): ReactNode {
           <img
             key={i}
             src={`./icons/${name}.png`}
-            alt={name === "score" ? "スコア" : `ターン${name.slice(4)}回`}
+            alt={
+              name === "score"
+                ? "スコア"
+                : name === "draw"
+                  ? "ドロー"
+                  : name === "heart-all"
+                    ? "ALLハート"
+                    : `ターン${name.slice(4)}回`
+            }
             draggable={false}
             className={`mx-px inline-block w-auto ${isTurn ? "h-[1.5em] align-[-0.4em]" : "h-[1.5em] align-[-0.35em]"}`}
           />
@@ -19678,7 +19686,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         kind === "blade" ? (
                           <img key={k} src="./icons/blade.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
                         ) : kind === "all" ? (
-                          <span key={k}>🌈</span>
+                          <img key={k} src="./icons/heart-all.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
                         ) : (
                           <HeartIcon key={k} index={Number(kind)} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
                         );
