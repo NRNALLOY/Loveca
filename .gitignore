@@ -1,0 +1,6 @@
+node_modules
+dist
+.dev-data
+*.work.db
+.tsbuildinfo*
+.bun-cache
