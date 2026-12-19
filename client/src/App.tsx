@@ -19617,56 +19617,58 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     if (p.dummy) return null;
     return (
       <div
-        className="fixed inset-0 z-40 flex flex-col bg-[var(--surface)] text-[var(--text)]"
+        className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
         aria-label="マリガン"
       >
-        <div className="shrink-0 px-4 pb-2 pt-[max(env(safe-area-inset-top),12px)]">
-          <h3 className="text-lg font-black">{sideLabel(g, g.actor)}のマリガン</h3>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-            引き直したいカードをタップして選び、右下のボタンで確定します。選ばなければ「キープ」です。
-          </p>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-2">
-          <div className="mx-auto grid max-w-2xl grid-cols-3 gap-2 sm:gap-3">
-            {p.hand.map((c) => (
-              <div key={c.uid} className="relative min-w-0">
-                <SoloCardTile
-                  card={c.card}
-                  selected={selected.has(c.uid)}
-                  badge={selected.has(c.uid) ? "戻す" : undefined}
-                  wrapName
-                  label={`手札の${c.card.name}を選択`}
-                  onClick={() => toggleSelected(c.uid, p.hand.length)}
-                />
-                <button
-                  type="button"
-                  aria-label={`${c.card.name}の詳細を見る`}
-                  className="absolute left-1 top-1 z-10 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenCard(c.card.id);
-                  }}
-                >
-                  詳細
-                </button>
-              </div>
-            ))}
+        <section className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface)] text-[var(--text)] shadow-2xl sm:rounded-2xl">
+          <div className="shrink-0 px-4 pb-2 pt-4">
+            <h3 className="text-lg font-black">{sideLabel(g, g.actor)}のマリガン</h3>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+              引き直したいカードをタップして選び、下のボタンで確定します。選ばなければ「キープ」です。
+            </p>
           </div>
-        </div>
-        <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),12px)]">
-          <span className="min-w-0 flex-1 truncate text-sm font-bold text-[var(--dim)]">
-            {selected.size > 0 ? `${selected.size}枚を戻す` : "戻すカードなし"}
-          </span>
-          <button
-            type="button"
-            className={primaryButtonClass}
-            onClick={() => apply((x) => confirmMulligan(x, x.actor, [...selected]))}
-          >
-            {selected.size > 0 ? `${selected.size}枚戻して確定` : "キープ"}
-          </button>
-        </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-2">
+            <div className="mx-auto grid max-w-md grid-cols-3 gap-2">
+              {p.hand.map((c) => (
+                <div key={c.uid} className="relative min-w-0">
+                  <SoloCardTile
+                    card={c.card}
+                    selected={selected.has(c.uid)}
+                    badge={selected.has(c.uid) ? "戻す" : undefined}
+                    wrapName
+                    label={`手札の${c.card.name}を選択`}
+                    onClick={() => toggleSelected(c.uid, p.hand.length)}
+                  />
+                  <button
+                    type="button"
+                    aria-label={`${c.card.name}の詳細を見る`}
+                    className="absolute left-1 top-1 z-10 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenCard(c.card.id);
+                    }}
+                  >
+                    詳細
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]">
+            <span className="min-w-0 flex-1 text-sm font-bold text-[var(--dim)]">
+              {selected.size > 0 ? `${selected.size}枚を戻す` : "戻すカードなし"}
+            </span>
+            <button
+              type="button"
+              className={primaryButtonClass}
+              onClick={() => apply((x) => confirmMulligan(x, x.actor, [...selected]))}
+            >
+              {selected.size > 0 ? `${selected.size}枚戻して確定` : "キープ"}
+            </button>
+          </div>
+        </section>
       </div>
     );
   };
@@ -19925,7 +19927,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                           )
                         : null;
                     return (
-                      <div key={ability.index}>
+                      <div key={ability.index} className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
                             ability.supported
@@ -19940,7 +19942,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         {activatedState?.legal && sheetActivatedZone && (
                           <button
                             type="button"
-                            className="mt-1.5 rounded-full bg-[var(--cyan)] px-3 py-1.5 text-xs font-black text-white"
+                            className="rounded-full bg-[var(--cyan)] px-3 py-1.5 text-xs font-black text-white"
                             onClick={() => {
                               apply((x) =>
                                 startActivatedAbility(
@@ -19961,7 +19963,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         {ability.triggers.includes("activated") &&
                           activatedState &&
                           !activatedState.legal && (
-                            <p className="mt-1 text-[11px] text-[var(--dim)]">
+                            <p className="basis-full text-[11px] text-[var(--dim)]">
                               起動不可: {activatedState.reason}
                             </p>
                           )}
