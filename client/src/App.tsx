@@ -495,10 +495,10 @@ function BladeHeartValue({ bladeHeart }: { bladeHeart: string }) {
   const color = bladeHeart.match(/^(桃|赤|黄|緑|青|紫|橙|無)(\d+)$/);
   if (all) {
     option = bladeHeartOption("ALL");
-    text = `ALL+${all[1]}`;
+    text = Number(all[1]) > 1 ? `×${all[1]}` : "";
   } else if (color) {
     option = bladeHeartOption(color[1] ?? "");
-    text = `${color[1]}+${color[2]}`;
+    text = Number(color[2]) > 1 ? `×${color[2]}` : "";
   } else if (bladeHeart.includes("スコア")) {
     option = bladeHeartOption("スコア");
   } else if (bladeHeart.includes("ドロー")) {
@@ -507,7 +507,7 @@ function BladeHeartValue({ bladeHeart }: { bladeHeart: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       {option ? <BladeHeartIcon option={option} className="h-7 w-7" /> : null}
-      <span>{text}</span>
+      {text ? <span>{text}</span> : null}
     </span>
   );
 }
@@ -1808,9 +1808,9 @@ function CardDetailContent({
       />
       <div className="min-w-0 flex-1">
         <h2 className="text-xl font-black leading-tight">{card.name}</h2>
-        {abilities.length > 0 && (
+        {abilities.some((a) => !a.supported) && (
           <p className="mt-1.5 flex flex-wrap gap-1" aria-label="能力の自動処理対応">
-            {abilities.map((ability) => (
+            {abilities.filter((a) => !a.supported).map((ability) => (
               <span
                 key={ability.index}
                 className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
@@ -1822,7 +1822,7 @@ function CardDetailContent({
                 }`}
               >
                 {triggerIcons(ability.triggers.map((t) => TRIGGER_LABELS[t]))}
-                {ability.supported ? "自動処理" : ability.partial ? "一部自動" : "手動補助"}
+                {ability.partial ? "一部自動" : "手動補助"}
               </span>
             ))}
           </p>
@@ -18674,7 +18674,7 @@ function SoloPlay({
             <p className="min-w-0 font-black">
               {sideLabel(g, resolution.side)}「{resolution.sourceCard.name}」
               {triggerIcons([TRIGGER_LABELS[resolution.trigger]])}能力
-              {ability && (
+              {ability && !ability.supported && (
                 <span
                   className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-black ${
                     ability.supported
@@ -20825,6 +20825,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         : null;
                     return (
                       <div key={ability.index} className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                        {!ability.supported && (
                         <span
                           className={`rounded-full px-2 py-0.5 text-[11px] font-black ${
                             ability.supported
@@ -20836,6 +20837,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         >
                           {ability.supported ? "自動処理" : ability.partial ? "一部自動" : "手動補助"}
                         </span>
+                        )}
                         {activatedState?.legal && sheetActivatedZone && (
                           <button
                             type="button"
@@ -22234,6 +22236,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         {sideLabel(game, item.side)}「{item.sourceCard.name}」
                         {triggerIcons([TRIGGER_LABELS[item.trigger]])}
                       </span>
+                      {!ability?.supported && (
                       <span
                         className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-black ${
                           ability?.supported
@@ -22249,6 +22252,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                             ? "一部自動"
                             : "手動補助"}
                       </span>
+                      )}
                     </button>
                   </li>
                 );
