@@ -5549,6 +5549,15 @@ function autoEventMatches(
   }
 }
 
+/** 山札から控え室へ置かれたカードの自動能力（デッキから控え室に置かれたとき）を誘発させる。 */
+function milledToWaiting(g: SoloGame, side: Side, cards: PlayCard[]) {
+  if (cards.length === 0) return;
+  for (const c of cards) {
+    fireAutoEvent(g, { type: "deckToWaiting", side, uid: c.uid, card: c.card });
+  }
+  fireAutoEvent(g, { type: "cardToWaiting", side, uids: cards.map((c) => c.uid) });
+}
+
 function fireAutoEvent(g: SoloGame, event: AutoEvent) {
   for (const source of autoSources(g)) {
     for (const ability of parsedAbilities(source.card)) {
@@ -10806,6 +10815,7 @@ function executeStep(
         } else {
           target.deck.unshift(...picked);
           target.waiting.push(...rest);
+          milledToWaiting(g, targetSide, rest);
         }
         soloLog(
           g,
@@ -10831,6 +10841,7 @@ function executeStep(
         }
         if (topCard) target.deck.unshift(topCard);
         target.waiting.push(...rest);
+        milledToWaiting(g, targetSide, rest);
         soloLog(g, `${prefix}: デッキ上${top.length}枚を見て、手札・デッキ上・控え室に置いた`);
       } else if (step.action === "searchUnderSelf") {
         const self = stageMembersOf(p).find((m) => m.uid === resolution.sourceUid);
@@ -10843,11 +10854,13 @@ function executeStep(
           p.hand.push(...picked);
         }
         target.waiting.push(...rest);
+        milledToWaiting(g, targetSide, rest);
         soloLog(g, `${prefix}: デッキ上${top.length}枚を見て、${picked.length}枚を下に置いた`);
       } else if (step.action === "searchEnterOrHand") {
         const card = picked[0];
         const area = selection?.area;
         target.waiting.push(...rest);
+        milledToWaiting(g, targetSide, rest);
         if (card && area !== undefined) {
           enterMemberToStage(g, side, card, area, false, { from: "deck" });
           soloLog(g, `${prefix}: 「${card.card.name}」を${AREA_NAMES[area]}に登場させた`);
@@ -10859,6 +10872,7 @@ function executeStep(
       } else {
         p.hand.push(...picked);
         target.waiting.push(...rest);
+        milledToWaiting(g, targetSide, rest);
         resolution.context.recovered.push(...picked);
         soloLog(
           g,
@@ -11803,6 +11817,7 @@ function executeStep(
         revealed.push(top);
       }
       p.waiting.push(...revealed);
+      milledToWaiting(g, side, revealed);
       if (found) {
         p.hand.push(found);
         resolution.context.recovered.push(found);
@@ -12390,6 +12405,9 @@ function executeStep(
       }
       p.waiting.push(...rest);
       resolution.context.previousActionDone = Boolean(chosen);
+      for (const c of rest) {
+        fireAutoEvent(g, { type: "deckToWaiting", side, uid: c.uid, card: c.card });
+      }
       recordAction(resolution, { kind: "recover", cards: chosen ? [chosen] : [], from: "deck", to: "hand", done: Boolean(chosen) });
       if (rest.length > 0) {
         fireAutoEvent(g, { type: "cardToWaiting", side, uids: rest.map((c) => c.uid) });

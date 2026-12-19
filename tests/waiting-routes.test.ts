@@ -455,7 +455,7 @@ expect(pendingSummary(game)).toEqual([]);
 expect(logText(game)).toContain("デッキの上から0枚（なし）を控え室に置いた");
 });
 
-test("peek search rest currently has no recorded action, legacy set, or waiting triggers", () => {
+test("peek search rest has no recorded action but fires deck/waiting triggers", () => {
 const game = makeGame();
 const { card, member} = sourceStage(game);
 putStage(game, 0, 2, makeCard({ name: "控え室監視", text: WAITING_WATCHER}));
@@ -495,13 +495,16 @@ expect(context.discarded).toEqual([]);
 expect(context.milled).toEqual([]);
 expect(actionSummary(context)).toEqual([]);
 expect(context.previousActionDone).toBeUndefined();
-expect(pendingSummary(game)).toEqual([]);
+expect(pendingSummary(game)).toEqual([
+{ abilityIndex: 0, side: 0, source: "残りデッキ監視", trigger: "autoEvent"},
+{ abilityIndex: 0, side: 0, source: "控え室監視", trigger: "autoEvent"},
+]);
 expect(logText(game)).toContain(
 "デッキ上3枚を見て、「拾う」を手札に加え、残り2枚を控え室に置いた",
 );
 });
 
-test("peek reorder rest also goes to waiting without a recorded action or triggers", () => {
+test("peek reorder rest goes to waiting and fires deck/waiting triggers", () => {
 const game = makeGame();
 const { card, member} = sourceStage(game);
 putStage(game, 0, 2, makeCard({ name: "控え室監視", text: WAITING_WATCHER}));
@@ -529,11 +532,14 @@ optionalPick: false,
 expect(names(game.players[0].deck)).toEqual(["上へ"]);
 expect(names(game.players[0].waiting)).toEqual(["控え室へ"]);
 expect(actionSummary(context)).toEqual([]);
-expect(pendingSummary(game)).toEqual([]);
+expect(pendingSummary(game)).toEqual([
+{ abilityIndex: 0, side: 0, source: "控え室へ", trigger: "autoEvent"},
+{ abilityIndex: 0, side: 0, source: "控え室監視", trigger: "autoEvent"},
+]);
 expect(logText(game)).toContain("デッキ上2枚を見て処理した");
 });
 
-test("revealUntil rest has no recorded action or waiting triggers", () => {
+test("revealUntil rest has no recorded action but fires deck/waiting triggers", () => {
 const game = makeGame();
 const { card, member} = sourceStage(game);
 putStage(game, 0, 2, makeCard({ name: "控え室監視", text: WAITING_WATCHER}));
@@ -549,7 +555,10 @@ const context = runSteps(game, 0, member.uid, card, [
 expect(names(game.players[0].waiting)).toEqual(["公開メンバー"]);
 expect(names(game.players[0].hand)).toEqual(["見つかるライブ"]);
 expect(actionSummary(context)).toEqual([]);
-expect(pendingSummary(game)).toEqual([]);
+expect(pendingSummary(game)).toEqual([
+{ abilityIndex: 0, side: 0, source: "公開メンバー", trigger: "autoEvent"},
+{ abilityIndex: 0, side: 0, source: "控え室監視", trigger: "autoEvent"},
+]);
 expect(logText(game)).toContain(
 "1枚公開して「見つかるライブ」を手札に加え、ほかを控え室に置いた",
 );
