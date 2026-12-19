@@ -13988,6 +13988,22 @@ function advanceResolution(
   throw new Error("能力解決が長すぎます");
 }
 
+/**
+ * 人が操作する側の「自動で解決できる」待機能力（先に解決する側のぶん）。
+ * 【登場】は、これが1件なら自動で始まり、2件以上なら発動順を選ぶ。
+ */
+function autoPendingItems(g: SoloGame): PendingAbility[] {
+  if (g.activeResolution) return [];
+  if (g.phase === "mulligan" || g.phase === "finished") return [];
+  const priority = priorityPendingSide(g);
+  if (priority === null || isAiControlled(g, priority)) return [];
+  return pendingList(g).filter((item) => {
+    if (item.side !== priority) return false;
+    const ability = parsedAbilities(item.sourceCard)[item.abilityIndex];
+    return Boolean(ability?.supported || ability?.partial);
+  });
+}
+
 function startResolution(g: SoloGame, pending: PendingAbility) {
   const definition =
     pending.abilityIndex < 0 && pending.context.grantedSteps
@@ -17154,7 +17170,8 @@ function SoloPlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playSelection]);
 
-  const apply = useCallback((fn: (g: SoloGame) => void): boolean => {
+  const stageUidsRef = useRef<Set<number> | null>(null);
+  const apply = useCallback((fn: (g: SoloGame) => void, silent = false): boolean => {
     const current = gameRef.current;
     if (!current) return false;
     const next = structuredClone(current);
@@ -17165,9 +17182,12 @@ function SoloPlay({
       return false;
     }
     // 戻る履歴は回数の制限なし（1アクションずつ保存する）。
-    void saveSoloSnapshot(historyRef.current.length, current);
-    historyRef.current = [...historyRef.current, current];
-    setHistory(historyRef.current);
+    // 自動で始まる能力（silent）は履歴に積まず、直前の操作と1回の「戻る」で戻る。
+    if (!silent) {
+      void saveSoloSnapshot(historyRef.current.length, current);
+      historyRef.current = [...historyRef.current, current];
+      setHistory(historyRef.current);
+    }
     gameRef.current = next;
     setGame(next);
     setNotice("");
@@ -17180,6 +17200,7 @@ function SoloPlay({
     historyRef.current = historyRef.current.slice(0, -1);
     void trimSoloHistory(historyRef.current.length);
     setHistory(historyRef.current);
+    stageUidsRef.current = null; // 戻る操作では登場の演出を出さない
     gameRef.current = prev;
     setGame(prev);
     setNotice("");
@@ -17189,6 +17210,58 @@ function SoloPlay({
     setPlaySelection(null);
     setCheerCenterSide(null);
   }, []);
+
+  // メンバーが登場したら、そのカードを小さく弾ませて「登場」と表示する。
+  const [enterFx, setEnterFx] = useState<ReadonlySet<number>>(new Set());
+  const enterFxTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (!game) {
+      stageUidsRef.current = null;
+      return;
+    }
+    const current = new Set<number>();
+    for (const side of [0, 1] as Side[]) {
+      for (const m of game.players[side].stage) if (m) current.add(m.uid);
+    }
+    const prev = stageUidsRef.current;
+    stageUidsRef.current = current;
+    if (!prev || game.phase === "mulligan" || soloModeOf(game) === "sim") return;
+    const entered = [...current].filter((uid) => !prev.has(uid));
+    if (entered.length === 0) return;
+    setEnterFx(new Set(entered));
+    clearTimeout(enterFxTimerRef.current);
+    enterFxTimerRef.current = setTimeout(() => setEnterFx(new Set()), 1300);
+  }, [game]);
+
+  // 【登場】の能力は自動で始める。同時に2件以上あるときは発動順を選ぶ。
+  const [orderKey, setOrderKey] = useState("");
+  const [orderDismissed, setOrderDismissed] = useState("");
+  const autoTriedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!game) return;
+    const items = autoPendingItems(game);
+    if (items.length === 0 || !items.some((i) => i.trigger === "enter")) {
+      setOrderKey("");
+      return;
+    }
+    const key = items.map((i) => i.id).join(",");
+    const timer = setTimeout(() => {
+      const g = gameRef.current;
+      if (!g) return;
+      const now = autoPendingItems(g);
+      if (now.map((i) => i.id).join(",") !== key) return;
+      const only = now[0];
+      if (now.length === 1 && only) {
+        // 失敗しても同じ能力で繰り返さない。
+        if (autoTriedRef.current === only.id) return;
+        autoTriedRef.current = only.id;
+        apply((x) => startResolution(x, only), true);
+      } else {
+        setOrderKey(key);
+      }
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [game, apply]);
 
   // AIの自動アクションは、実行で増えたログ行をそのまま「行動の記録」
   // として残し、相手が何をしたかを行動単位で確認できるようにする。
@@ -19095,6 +19168,17 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             >
               {m ? (
                 <>
+                  {enterFx.has(m.uid) && (
+                    <span
+                      aria-hidden="true"
+                      className="enter-label pointer-events-none absolute left-1/2 top-[16%] z-30 whitespace-nowrap rounded-full bg-[var(--accent)] px-3 py-1 text-sm font-black text-[var(--on-accent)] shadow-lg ring-2 ring-white/80"
+                    >
+                      登場
+                    </span>
+                  )}
+                  <span
+                    className={`absolute inset-0 ${enterFx.has(m.uid) ? "enter-bounce" : ""}`}
+                  >
                   <SoloCardTile
                     fitTurn
                     rotated={m.wait}
@@ -19113,6 +19197,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                       else setSheet({ side, zone: "stage", uid: m.uid });
                     }}
                   />
+                  </span>
                   {!boardPrompt && effectIcon(m.uid, m.card, "stage")}
                   {((m.underEnergy?.length ?? 0) > 0 ||
                     (m.underCards?.length ?? 0) > 0) && (
@@ -19666,6 +19751,65 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
               onClick={() => apply((x) => confirmMulligan(x, x.actor, [...selected]))}
             >
               {selected.size > 0 ? `${selected.size}枚戻して確定` : "キープ"}
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  };
+
+  // 同時に発動した能力が2件以上あるとき、解決する順番を選ぶ。
+  const renderOrderPrompt = (g: SoloGame) => {
+    const items = autoPendingItems(g);
+    const key = items.map((i) => i.id).join(",");
+    if (items.length < 2 || orderKey !== key || orderDismissed === key) return null;
+    return (
+      <div
+        className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="能力の発動順を選ぶ"
+      >
+        <section className="flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl bg-[var(--surface)] shadow-2xl sm:rounded-2xl">
+          <div className="shrink-0 px-4 pb-2 pt-4">
+            <h3 className="text-lg font-black">発動する順番を選んでください</h3>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+              {items.length}件の能力が同時に発動しています。先に解決する能力をタップしてください（残りは続けて選びます）。
+            </p>
+          </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
+            {items.map((item) => {
+              const ability = parsedAbilities(item.sourceCard)[item.abilityIndex];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`「${item.sourceCard.name}」の【${TRIGGER_LABELS[item.trigger]}】を先に解決する`}
+                  className="block w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-left"
+                  onClick={() => apply((x) => startResolution(x, item))}
+                >
+                  <span className="block text-sm font-black">
+                    「{item.sourceCard.name}」
+                    <span className="ml-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-black text-[var(--on-accent)]">
+                      {TRIGGER_LABELS[item.trigger]}
+                    </span>
+                  </span>
+                  {ability && (
+                    <span className="mt-1 block break-words text-xs leading-relaxed text-[var(--dim)]">
+                      {ability.body}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex shrink-0 justify-end border-t border-[var(--border)] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]">
+            <button
+              type="button"
+              className={subButtonClass}
+              onClick={() => setOrderDismissed(key)}
+            >
+              あとで選ぶ
             </button>
           </div>
         </section>
@@ -21275,6 +21419,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       {renderSheet(game)}
       {renderSuccessPick(game)}
       {renderMulliganScreen(game)}
+      {renderOrderPrompt(game)}
       {cutIn && (
         <div
           key={cutIn.key}
