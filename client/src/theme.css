@@ -272,3 +272,11 @@ textarea {
 
 .solo-night .card-tile { border-color: transparent; }
 .solo-night .card-tile[aria-pressed="true"] { border-color: var(--accent); }
+
+/* 山札・控え室の枚数: 太い飾り文字で目立たせる */
+.solo-night .pile-num {
+  color: var(--gold);
+  -webkit-text-stroke: 2px #1a0f4d;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #1a0f4d, 0 0 14px rgba(255, 216, 79, 0.6);
+}
