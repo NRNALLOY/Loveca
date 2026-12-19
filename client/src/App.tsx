@@ -1699,32 +1699,6 @@ function Catalog({
           </div>
 
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
-            ユニット
-            <select
-              aria-label="ユニットで絞り込む"
-              value={unit}
-              onChange={(e) => {
-                setUnit(e.target.value);
-              }}
-              className={selectClass}
-            >
-              <option value="">指定なし</option>
-              {[...new Set(state.units.map((u) => u.group))].map((g) => (
-                <optgroup key={g} label={g}>
-                  {state.units
-                    .filter((u) => u.group === g)
-                    .map((u) => (
-                      <option key={u.unit} value={u.unit}>
-                        {u.unit}（{u.count}種）
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-              <option value="__none__">ユニットなし</option>
-            </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
             コスト下限（メンバー）
             <select
               aria-label="コスト下限で絞り込む"
@@ -1780,6 +1754,32 @@ function Catalog({
               ))}
             </select>
           </label>
+          <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
+            ユニット
+            <select
+              aria-label="ユニットで絞り込む"
+              value={unit}
+              onChange={(e) => {
+                setUnit(e.target.value);
+              }}
+              className={selectClass}
+            >
+              <option value="">指定なし</option>
+              {[...new Set(state.units.map((u) => u.group))].map((g) => (
+                <optgroup key={g} label={g}>
+                  {state.units
+                    .filter((u) => u.group === g)
+                    .map((u) => (
+                      <option key={u.unit} value={u.unit}>
+                        {u.unit}（{u.count}種）
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+              <option value="__none__">ユニットなし</option>
+            </select>
+          </label>
+
             </>
           )}
           <button
