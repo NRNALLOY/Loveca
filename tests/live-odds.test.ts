@@ -90,3 +90,19 @@ describe("ライブ成功率の総当たり照合", () => {
     }
   });
 });
+
+describe("ユーザー報告の盤面（赤1緑1青1のライブ、青1所持、ブレード2）", () => {
+  test("母数58枚（赤8・緑6・ALL3・青21・スコア9・非ブレ11）→ 93/1653", () => {
+    const bhs = [
+      ...Array(8).fill("赤1"),
+      ...Array(6).fill("緑1"),
+      ...Array(3).fill("ALL1"),
+      ...Array(21).fill("青1"),
+      ...Array(9).fill("-"), // スコア持ちは色ハートなし
+      ...Array(11).fill("-"),
+    ];
+    const g = setup(bhs, 2, [0, 0, 1, 0, 1, 1, 0]);
+    g.players[0].heartBonus = [0, 0, 0, 0, 0, 1, 0];
+    expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(93 / 1653, 9);
+  });
+});
