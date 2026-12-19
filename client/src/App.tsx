@@ -536,8 +536,11 @@ function renderCardText(text: string): ReactNode {
     .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => `\uE001b${color}\uE002`)
     .replace(/\[ALLブレード\]/g, "\uE001bALL\uE002")
     .replace(/\[ブレード\]/g, BLADE_MARK)
+    .replace(/[【\[](センター|左サイド|右サイド)[】\]]/g, (_m, a: string) =>
+      `\uE001s${a === "センター" ? "center" : a === "左サイド" ? "left" : "right"}\uE002`,
+    )
     .replace(/\[スコア\]/g, "\uE001sscore\uE002")
-    .replace(/[【\[]ターン([12])回[】\]]/g, (_m, n: string) => `\uE001sturn${n}\uE002`)
+    .replace(/[【\[]ターン([123])回[】\]]/g, (_m, n: string) => `\uE001sturn${n}\uE002`)
     .replace(/\[E\]/g, "⚡");
   const TRIGGER_ICONS: Record<string, string> = {
     登場: "toujou",
@@ -557,7 +560,7 @@ function renderCardText(text: string): ReactNode {
       const key = part.slice(1, -1);
       if (key.startsWith("s")) {
         const name = key.slice(1);
-        const isTurn = name.startsWith("turn");
+        const isTurn = name.startsWith("turn") || ["center", "left", "right"].includes(name);
         return (
           <img
             key={i}
@@ -569,7 +572,13 @@ function renderCardText(text: string): ReactNode {
                   ? "ドロー"
                   : name === "heart-all"
                     ? "ALLハート"
-                    : `ターン${name.slice(4)}回`
+                    : name === "center"
+                      ? "センター"
+                      : name === "left"
+                        ? "左サイド"
+                        : name === "right"
+                          ? "右サイド"
+                          : `ターン${name.slice(4)}回`
             }
             draggable={false}
             className={`mx-px inline-block w-auto ${isTurn ? "h-[1.5em] align-[-0.4em]" : "h-[1.5em] align-[-0.35em]"}`}
