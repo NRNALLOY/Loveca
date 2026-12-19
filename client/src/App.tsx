@@ -20371,7 +20371,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           flexBasis: 0,
           gridTemplateRows: wideScreen
             ? mine
-              ? "24px minmax(60px, 16%) minmax(0, 1fr) minmax(36px, 52px) minmax(130px, 32%)"
+              ? "24px minmax(36px, 16%) minmax(0, 1fr) minmax(32px, 48px) minmax(84px, 32%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(54px, 22%)"
                 : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
@@ -20397,7 +20397,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             </div>
             <div
               aria-label="進行操作"
-              className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:leading-tight"
+              className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:min-w-[7rem] [&>p]:flex-1 [&>p]:text-[11px] [&>p]:leading-tight"
             >
               {renderPendingPanel(g)}
               {renderPhaseActions(g)}
