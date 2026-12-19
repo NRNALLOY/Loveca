@@ -16702,12 +16702,29 @@ function SoloCardTile({
           }`}
         >
           {/* カードの裏面は全て同じ画像に統一する */}
-          <img
-            src="./cardback.png"
-            alt=""
-            draggable={false}
-            className={`h-full w-full object-cover ${landscape && !fill ? "rotate-90 scale-[1.4]" : ""}`}
-          />
+          {landscape ? (
+            // 横向きのカードは、裏面画像も90度回して横長の枠にぴったり合わせる。
+            <span className="relative block h-full w-full [container-type:size]">
+              <img
+                src="./cardback.png"
+                alt=""
+                draggable={false}
+                className="absolute left-1/2 top-1/2 max-w-none object-cover"
+                style={{
+                  width: "100cqh",
+                  height: "100cqw",
+                  transform: "translate(-50%, -50%) rotate(90deg)",
+                }}
+              />
+            </span>
+          ) : (
+            <img
+              src="./cardback.png"
+              alt=""
+              draggable={false}
+              className="h-full w-full object-cover"
+            />
+          )}
         </span>
       ) : landscape && !rotated ? (
         <CardImage
@@ -19332,19 +19349,16 @@ function SoloPlay({
             playSelection?.side === side && playSelection.uid === c.uid;
           const canSelectPlay =
             isActor && g.phase === "normal" && c.card.kind === "メンバー";
-          // ライブカードは横向き（横長）で表示する。
-          const liveCard = c.card.kind === "ライブ";
-          const handLiveCount = p.hand.filter((x) => x.card.kind === "ライブ").length;
           return (
             <div
               key={c.uid}
               data-hand-uid={c.uid}
               style={{
-                width: liveCard ? "calc(var(--hw) * 1.4)" : "var(--hw)",
+                width: "var(--hw)",
                 marginLeft:
                   handIndex === 0
                     ? 0
-                    : `min(6px, calc((100cqw - (${p.hand.length} + ${0.4 * handLiveCount}) * var(--hw)) / ${p.hand.length - 1}))`,
+                    : `min(6px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
               }}
               className={`relative h-full shrink-0 [container-type:size] hover:z-20 ${
                 isPlaying || (selecting && selected.has(c.uid)) ? "z-20" : ""
@@ -19353,7 +19367,6 @@ function SoloPlay({
               {/* 手札はカード画像のみ。テキスト・数値の重ね表示はしない。 */}
               <SoloCardTile
                 fill
-                landscape={liveCard}
                 card={c.card}
                 selected={
                   (selecting && selected.has(c.uid)) ||
@@ -19409,12 +19422,8 @@ function SoloPlay({
                   className="absolute z-30 min-h-0 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-black leading-none text-white shadow"
                   style={{
                     // カード枠（スロット中央の5:7）の左下角に合わせる。
-                    left: liveCard
-                      ? "calc(50% - min(50cqw, 70cqh) + 4px)"
-                      : "calc(50% - min(50cqw, 35.714cqh) + 4px)",
-                    bottom: liveCard
-                      ? "calc((100% - min(71.4cqw, 100cqh)) / 2 + 4px)"
-                      : "calc((100% - min(140cqw, 100cqh)) / 2 + 4px)",
+                    left: "calc(50% - min(50cqw, 35.714cqh) + 4px)",
+                    bottom: "calc((100% - min(140cqw, 100cqh)) / 2 + 4px)",
                   }}
                   onClick={(e) => {
                     e.stopPropagation();
