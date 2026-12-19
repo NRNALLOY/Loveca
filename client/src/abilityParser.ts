@@ -7889,7 +7889,7 @@ innerText.replace(/^さらに、?/, ""),
 ctx,
 );
 if (innerParsed.manualReasons.length === 0 && innerParsed.steps.length > 0) {
-if (/^代わりに/.test(innerText) && "max" in prevCondition) {
+if (/^代わりに/.test(innerText)) {
 (prevCondition as { max?: number }).max = threshold - 1;
 }
 const condition: AbilityCondition =
