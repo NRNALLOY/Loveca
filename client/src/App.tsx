@@ -585,7 +585,7 @@ function renderCardText(text: string): ReactNode {
     )
     .replace(/\[スコア\]/g, "\uE001sscore\uE002")
     .replace(/[【\[［]ターン([123])回[】\]］]/g, (_m, n: string) => `\uE001sturn${n}\uE002`)
-    .replace(/\[E\]/g, "⚡");
+    .replace(/\[E\]|⚡/g, "\uE001senergy\uE002");
   const TRIGGER_ICONS: Record<string, string> = {
     登場: "toujou",
     起動: "kidou",
@@ -614,7 +614,9 @@ function renderCardText(text: string): ReactNode {
                 ? "スコア"
                 : name === "draw"
                   ? "ドロー"
-                  : name === "heart-all"
+                  : name === "energy"
+                    ? "エネルギー"
+                    : name === "heart-all"
                     ? "ALLハート"
                     : name === "center"
                       ? "センター"
@@ -19837,9 +19839,9 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
               className={`relative h-full min-h-0 min-w-0 rounded-lg [container-type:size] ${
                 target && !target.legal ? "opacity-60" : ""
               } ${boardInfo?.dim ? "opacity-45" : ""} ${
-                boardInfo?.highlight || waitMarked
+                m && (boardInfo?.highlight || waitMarked)
                   ? "ring-2 ring-[var(--accent)] ring-offset-1 ring-offset-[var(--bg)] slot-glow"
-                  : target?.legal
+                  : m && target?.legal
                     ? "slot-glow"
                     : ""
               }`}
@@ -19999,7 +20001,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
                       )}
                       {(m.underEnergy?.length ?? 0) > 0 && (
                         <span className="whitespace-nowrap rounded-full bg-cyan-300 px-1.5 py-px text-[10px] font-black leading-tight text-black shadow ring-1 ring-black/40">
-                          ⚡×{m.underEnergy?.length}
+                          {renderCardText(`⚡×${m.underEnergy?.length ?? 0}`)}
                         </span>
                       )}
                     </span>
@@ -20093,11 +20095,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
                   e.wait
                     ? "border-[var(--border)] bg-[var(--surface2)] opacity-50"
                     : mine
-                      ? "border-[var(--gold)] bg-[var(--gold)] text-black shadow-[0_0_6px_var(--gold)]"
+                      ? "border-[var(--gold)] bg-[var(--surface2)] text-black shadow-[0_0_8px_var(--gold)]"
                       : "border-cyan-300/60 bg-cyan-400/90 text-black"
                 }`}
               >
-                <span className={e.wait ? "inline-block rotate-90" : ""}>⚡</span>
+                <img src="./icons/energy.png" alt="" draggable={false} className={`h-[70%] w-auto max-w-full object-contain ${e.wait ? "opacity-60" : ""}`} />
               </button>
             );
           })}
@@ -21099,8 +21101,8 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
           <div className="flex gap-3">
             <div className="w-24 shrink-0">
               {isEnergy ? (
-                <span className="flex aspect-[5/7] w-full items-center justify-center rounded-lg bg-[var(--surface2)] text-4xl">
-                  ⚡
+                <span className="flex aspect-[5/7] w-full items-center justify-center rounded-lg bg-[var(--surface2)] p-3">
+                  <img src="./icons/energy.png" alt="エネルギー" draggable={false} className="w-full object-contain" />
                 </span>
               ) : card.kind === "ライブ" ? (
                 <span className="relative block aspect-[5/7] w-full overflow-hidden rounded-lg bg-white [container-type:size]">
@@ -21235,7 +21237,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
                 <p className="text-sm font-black">
                   このメンバーの下
                   <span className="ml-2 text-xs font-bold text-[var(--dim)]">
-                    ⚡エネルギー{stageMember.underEnergy?.length ?? 0}枚・
+                    {renderCardText("⚡")}エネルギー{stageMember.underEnergy?.length ?? 0}枚・
                     カード{stageMember.underCards?.length ?? 0}枚
                   </span>
                 </p>
@@ -21698,7 +21700,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
                     <p className="text-sm font-black">
                       {AREA_NAMES[area]} {member.card.name}
                       <span className="ml-2 text-xs font-bold text-[var(--dim)]">
-                        ⚡×{member.underEnergy?.length ?? 0}・下×
+                        {renderCardText(`⚡×${member.underEnergy?.length ?? 0}`)}・下×
                         {member.underCards?.length ?? 0}
                         {(member.underCards?.length ?? 0) > 0 &&
                           `（${(member.underCards ?? []).map((c) => c.card.name).join("、")}）`}
@@ -22313,9 +22315,9 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
       {soloModeOf(game) !== "solo" && renderPlayer(game, 1)}
 
       {/* 中央バーは高さ固定。指示は1行、ハート集計とエール確認を添える。 */}
-      <div className="flex h-[34px] shrink-0 flex-col justify-center overflow-hidden border-y border-[var(--border)] px-2 py-1">
+      <div className="flex h-[58px] shrink-0 flex-col justify-center overflow-hidden border-y border-[var(--border)] px-2 py-1">
         <div
-          className="flex items-center gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [touch-action:pan-x_pan-y] [&::-webkit-scrollbar]:hidden"
+          className="flex items-center gap-3 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [touch-action:pan-x_pan-y] [&::-webkit-scrollbar]:hidden"
           aria-label={`${SIDE_NAMES[game.actor]}の所有ハート集計`}
         >
           {([0, 1] as Side[]).map((side) =>
@@ -22336,24 +22338,24 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
             .map((i) => (
               <span
                 key={i}
-                className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none"
+                className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none"
               >
                 {renderCardText(HEART_EMOJI[i] ?? "")}
                 {actorHearts.hearts[i]}
               </span>
             ))}
           {actorHearts.all > 0 && (
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none">
+            <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none">
               {renderCardText("🌈")}
               {actorHearts.all}
             </span>
           )}
-          <span className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none text-[var(--dim)]">
+          <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none text-[var(--text)]">
             {renderCardText("🗡️")}
             {bladeTotalOf(game, game.actor)}
           </span>
           {actorPlayer.liveZone.length > 0 && (
-            <span className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none text-[var(--dim)]">
+            <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none text-[var(--text)]">
               ⭐{liveScoreOf(game, game.actor)}
             </span>
           )}
@@ -22587,7 +22589,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
                     {SIDE_NAMES[side]}・{AREA_NAMES[area]} {member.card.name}
                   </button>
                   <span className="text-[var(--dim)]">
-                    ：⚡×{member.underEnergy?.length ?? 0}・下×
+                    ：{renderCardText(`⚡×${member.underEnergy?.length ?? 0}`)}・下×
                     {member.underCards?.length ?? 0}
                     {(member.underCards?.length ?? 0) > 0 &&
                       `（${(member.underCards ?? []).map((c) => c.card.name).join("、")}）`}
