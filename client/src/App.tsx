@@ -20215,24 +20215,88 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       </div>
     );
 
+    const wTop = p.waiting.slice(-3);
     const pileColumn = (
-      <div className="flex w-[64px] shrink-0 flex-col gap-1.5 sm:w-[84px] lg:w-[108px]">
+      <div className="flex w-[64px] shrink-0 flex-col gap-2 sm:w-[84px] lg:w-[108px]">
         <div
           data-deck-anchor={side}
-          className="flex min-h-0 flex-1 flex-col items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] leading-none shadow-[3px_3px_0_var(--surface2)]"
           aria-label={`山札${p.deck.length}枚`}
+          className="relative min-h-0 flex-1 [container-type:size]"
         >
-          <span className="text-[10px] text-[var(--dim)]">山札</span>
-          <strong className="font-display text-2xl sm:text-3xl">{p.deck.length}</strong>
+          {[2, 1, 0].map((k) =>
+            k === 0 || p.deck.length > k * 8 ? (
+              <img
+                key={k}
+                src="./cardback.png"
+                alt=""
+                draggable={false}
+                className="absolute left-1/2 top-1/2 aspect-[5/7] max-w-none rounded-md border border-[var(--border)] object-cover shadow-[0_2px_4px_rgba(0,0,0,0.5)]"
+                style={{
+                  width: "min(86cqw, 66cqh)",
+                  transform: `translate(calc(-50% + ${k * 3}px), calc(-50% - ${k * 3}px))`,
+                  opacity: p.deck.length === 0 ? 0.25 : 1,
+                }}
+              />
+            ) : null,
+          )}
+          <span className="font-display absolute inset-x-0 bottom-1 z-10 text-center text-2xl leading-none text-[var(--text)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:text-3xl">
+            {p.deck.length}
+          </span>
+          <span className="absolute inset-x-0 top-0 z-10 text-center text-[10px] leading-none text-[var(--dim)]">山札</span>
         </div>
         <button
           type="button"
           aria-label={`${SIDE_NAMES[side]}の控え室${p.waiting.length}枚を見る`}
-          className="flex min-h-0 flex-1 flex-col items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] leading-none"
+          className="relative min-h-0 flex-1 [container-type:size]"
           onClick={() => setListZone({ side, zone: "waiting" })}
         >
-          <span className="text-[10px] text-[var(--dim)]">控え室</span>
-          <strong className="font-display text-2xl sm:text-3xl">{p.waiting.length}</strong>
+          {wTop.length === 0 ? (
+            <span
+              aria-hidden="true"
+              className="absolute left-1/2 top-1/2 aspect-[5/7] -translate-x-1/2 -translate-y-1/2 rounded-md border border-dashed border-[var(--border)] bg-[var(--surface)]/60"
+              style={{ width: "min(86cqw, 66cqh)" }}
+            />
+          ) : (
+            wTop.map((w, i) => {
+              const tilt = [-7, 5, 0][i + (3 - wTop.length)] ?? 0;
+              const dx = [-4, 4, 0][i + (3 - wTop.length)] ?? 0;
+              return (
+                <span
+                  key={w.uid}
+                  aria-hidden="true"
+                  className="absolute left-1/2 top-1/2 block aspect-[5/7] overflow-hidden rounded-md border border-[var(--border)] bg-white shadow-[0_2px_4px_rgba(0,0,0,0.5)] [container-type:size]"
+                  style={{
+                    width: "min(86cqw, 66cqh)",
+                    transform: `translate(calc(-50% + ${dx}px), -50%) rotate(${tilt}deg)`,
+                  }}
+                >
+                  {w.card.kind === "ライブ" ? (
+                    <CardImage
+                      size="small"
+                      card={w.card}
+                      alt=""
+                      className="absolute left-1/2 top-1/2 aspect-[88/63] max-w-none object-contain"
+                      style={{
+                        width: "98cqh",
+                        transform: "translate(-50%, -50%) rotate(90deg)",
+                      }}
+                    />
+                  ) : (
+                    <CardImage
+                      size="small"
+                      card={w.card}
+                      alt=""
+                      className="h-full w-full object-contain"
+                    />
+                  )}
+                </span>
+              );
+            })
+          )}
+          <span className="font-display absolute inset-x-0 bottom-1 z-10 text-center text-2xl leading-none text-[var(--text)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.9)] sm:text-3xl">
+            {p.waiting.length}
+          </span>
+          <span className="absolute inset-x-0 top-0 z-10 text-center text-[10px] leading-none text-[var(--dim)]">控え室</span>
         </button>
       </div>
     );
