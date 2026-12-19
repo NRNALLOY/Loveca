@@ -6,8 +6,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent,
-  type PointerEvent,
   type ReactNode,
 } from "react";
 import {
@@ -1285,7 +1283,7 @@ function Catalog({
   // 能力（効果の種類・効果タグ）での絞り込み。選んだものをすべて持つカードだけ表示する。
   const [abilityTags, setAbilityTags] = useState<string[]>([]);
   // 商品（収録パック）ごとに見出しで区切って表示する。
-  const [byProduct, setByProduct] = useState(true);
+  const [byProduct, setByProduct] = useState(false);
   const [searchTab, setSearchTab] = useState<"detail" | "ability">("detail");
   // Minimum hearts per color (member possessed / live required), 桃/赤/黄/緑/青/紫 order (0 = 指定なし).
   const [heartMins, setHeartMins] = useState<number[]>([0, 0, 0, 0, 0, 0]);
@@ -3626,7 +3624,7 @@ function SavedDeckPopup({
 }
 
 // ---------------------------------------------------------------------------
-// 右側スライダー（常設スクロールバー）
+// ページのスクロール要素
 //
 // The app frame hides the native scrollbar (SDK styles), so on a phone there
 // is no visible position indicator and no way to drag through a long card
@@ -3638,142 +3636,6 @@ function SavedDeckPopup({
 function getPageScroller(): HTMLElement | null {
   return document.querySelector<HTMLElement>("[data-generated-space-root]");
 }
-
-function ScrollSlider({ tab }: { tab: string }) {
-  const trackRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
-  const [dragging, setDragging] = useState(false);
-  // Thumb geometry as fractions of the track height.
-  const [thumb, setThumb] = useState({ top: 0, height: 1, ratio: 0 });
-
-  const measure = useCallback(() => {
-    const scroller = getPageScroller();
-    if (!scroller) return;
-    const { scrollTop, scrollHeight, clientHeight } = scroller;
-    const maxScroll = Math.max(0, scrollHeight - clientHeight);
-    const height =
-      scrollHeight > 0 ? Math.min(1, Math.max(0.04, clientHeight / scrollHeight)) : 1;
-    const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, scrollTop / maxScroll)) : 0;
-    setThumb((prev) =>
-      Math.abs(prev.height - height) < 0.001 && Math.abs(prev.ratio - ratio) < 0.001
-        ? prev
-        : { top: ratio * (1 - height), height, ratio },
-    );
-  }, []);
-
-  useEffect(() => {
-    const scroller = getPageScroller();
-    if (!scroller) return;
-    measure();
-    scroller.addEventListener("scroll", measure, { passive: true });
-    window.addEventListener("resize", measure);
-    // Content height changes as cards/images load or filters change.
-    const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(scroller);
-    if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
-    return () => {
-      scroller.removeEventListener("scroll", measure);
-      window.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
-  }, [measure]);
-
-  // Re-measure after a tab switch swaps the page content.
-  useEffect(() => {
-    const raf = requestAnimationFrame(measure);
-    return () => cancelAnimationFrame(raf);
-  }, [tab, measure]);
-
-  const scrollToRatio = useCallback((ratio: number) => {
-    const scroller = getPageScroller();
-    if (!scroller) return;
-    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    scroller.scrollTop = Math.min(1, Math.max(0, ratio)) * maxScroll;
-  }, []);
-
-  const ratioFromPointer = (clientY: number): number => {
-    const track = trackRef.current;
-    if (!track) return 0;
-    const rect = track.getBoundingClientRect();
-    if (rect.height <= 0) return 0;
-    // Center the thumb on the finger.
-    const thumbHeightPx = thumb.height * rect.height;
-    const usable = Math.max(1, rect.height - thumbHeightPx);
-    return (clientY - rect.top - thumbHeightPx / 2) / usable;
-  };
-
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    draggingRef.current = true;
-    setDragging(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    scrollToRatio(ratioFromPointer(e.clientY));
-  };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
-    scrollToRatio(ratioFromPointer(e.clientY));
-  };
-  const endDrag = () => {
-    draggingRef.current = false;
-    setDragging(false);
-  };
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = 0.1;
-    if (e.key === "ArrowDown" || e.key === "PageDown") {
-      e.preventDefault();
-      scrollToRatio(thumb.ratio + step);
-    } else if (e.key === "ArrowUp" || e.key === "PageUp") {
-      e.preventDefault();
-      scrollToRatio(thumb.ratio - step);
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      scrollToRatio(0);
-    } else if (e.key === "End") {
-      e.preventDefault();
-      scrollToRatio(1);
-    }
-  };
-
-  const percent = Math.round(thumb.ratio * 100);
-  return (
-    <div
-      ref={trackRef}
-      role="scrollbar"
-      aria-label="ページのスクロール位置（ドラッグで移動）"
-      aria-orientation="vertical"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent}
-      aria-valuetext={`${percent}%`}
-      tabIndex={0}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onKeyDown={onKeyDown}
-      className="fixed bottom-safe-offset-20 right-0 top-safe-offset-2 z-30 w-6 cursor-pointer touch-none select-none lg:hidden"
-    >
-      {/* Track */}
-      <div
-        aria-hidden
-        className="absolute bottom-0 right-[3px] top-0 w-[6px] rounded-full bg-[var(--border)] opacity-60"
-      />
-      {/* Thumb */}
-      <div
-        aria-hidden
-        className={`absolute right-[2px] min-h-11 w-[8px] rounded-full shadow transition-colors ${
-          dragging ? "bg-[var(--accent)]" : "bg-[var(--dim)]"
-        }`}
-        style={{
-          top: `${thumb.top * 100}%`,
-          height: `${thumb.height * 100}%`,
-        }}
-      />
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // 一人回し（ソロプレイ）
 // 総合ルール ver.1.09 の進行をステートマシンで再現する。
@@ -23824,7 +23686,6 @@ export function App() {
         </footer>
       </main>
 
-      <ScrollSlider tab={tab} />
 
       {renderNav(true)}
 
