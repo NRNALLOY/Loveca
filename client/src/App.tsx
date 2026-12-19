@@ -9834,6 +9834,22 @@ function getStepPrompt(
         max: 1,
       };
     }
+    case "triggerEnterSelfAndOther": {
+      // 「ほかの〜メンバー1人を選ぶ」: 候補が2人以上いるときはプレイヤーが選ぶ。
+      const candidates = memberCandidates(g, side, { kind: "メンバー" }, resolution.sourceUid, true).filter(
+        (c) => refMatches(c.card, step.ref),
+      );
+      if (candidates.length <= 1) return null;
+      return {
+        kind: "selectMembers",
+        step,
+        title: "【登場】能力を発動させるほかのメンバーを選ぶ",
+        purpose: "select",
+        candidates,
+        min: 1,
+        max: 1,
+      };
+    }
     case "putUnderMember": {
       if (resolution.context.pendingUnderCardUids === undefined) {
         const candidates = p.waiting
@@ -12607,9 +12623,16 @@ function executeStep(
           triggerZone: "stage",
         });
       }
-      const other = stageMembersOf(p).find(
-        (m) => m.uid !== resolution.sourceUid && refMatches(m.card, step.ref),
-      );
+      const other =
+        stageMembersOf(p).find(
+          (m) =>
+            m.uid === selectedUids[0] &&
+            m.uid !== resolution.sourceUid &&
+            refMatches(m.card, step.ref),
+        ) ??
+        stageMembersOf(p).find(
+          (m) => m.uid !== resolution.sourceUid && refMatches(m.card, step.ref),
+        );
       if (other) {
         enqueueTriggeredAbilities(g, side, other.uid, other.card, "enter", {
           sourceArea: p.stage.indexOf(other),
@@ -17871,7 +17894,7 @@ function SoloPlay({
   }, [judgmentPendingSide, game?.turn]);
 
   const resolutionKey = game?.activeResolution
-    ? `${game.activeResolution.pendingId}-${game.activeResolution.stage}-${game.activeResolution.stepIndex}-${game.activeResolution.steps.length}-${game.activeResolution.context.pendingHeartColor ?? ""}`
+    ? `${game.activeResolution.pendingId}-${game.activeResolution.stage}-${game.activeResolution.stepIndex}-${game.activeResolution.steps.length}-${game.activeResolution.context.pendingHeartColor ?? ""}-${(game.activeResolution.context.pendingUnderCardUids ?? []).join("_")}-${game.activeResolution.context.pendingUnderEnergyMemberUid ?? ""}`
     : "";
   useEffect(() => {
     setResolutionSelection([]);

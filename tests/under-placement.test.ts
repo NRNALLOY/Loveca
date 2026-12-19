@@ -14,6 +14,8 @@
 
 import { describe, expect, test} from "bun:test";
 import {
+abilityOf,
+runSteps,
 driveResolution,
 engine,
 fixtureCard,
@@ -172,4 +174,24 @@ const incoming = play(makeCard({ name: "後任2"}));
 engine.enterMemberToStage(game, 0, incoming, 0, true);
 expect(names(game.players[0].waiting)).toEqual(["下にするカード", "保持者"]);
 });
+});
+
+describe("渡辺 曜 【起動】: ほかの『Aqours』メンバーを選んで【登場】を発動させる", () => {
+  test("Aqoursが2人いるときは選んだほうの【登場】だけが待機に入る", () => {
+    const game = makeGame();
+    const you = fixtureCard("PL!S-bp7-005");
+    const source = putStage(game, 0, 1, you);
+    putStage(game, 0, 0, makeCard({ name: "メンバーA", groupName: "Aqours", text: "【登場】カードを1枚引く。" }));
+    const b = putStage(game, 0, 2, makeCard({ name: "メンバーB", groupName: "Aqours", text: "【登場】カードを1枚引く。" }));
+    const ability = abilityOf(you, 2);
+    runSteps(game, 0, source.uid, you, ability.steps, [
+      (_g, prompt) => {
+        const cands = (prompt as { candidates?: Array<{ uid: number }> }).candidates ?? [];
+        expect(cands.length).toBe(2);
+        return { uids: [b.uid] };
+      },
+    ]);
+    const pending = engine.pendingList(game).map((item) => item.sourceCard.name).sort();
+    expect(pending).toEqual(["メンバーB", "渡辺 曜"].sort());
+  });
 });
