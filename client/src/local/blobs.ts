@@ -106,28 +106,5 @@ export function createIndexedDbBlobs(): BlobStore {
         },
         () => fallback.getUrl(key),
       ),
-    list: (prefix) =>
-      withDb(
-        async (db) => {
-          const all = (await request(db, "readonly", (s) =>
-            s.getAll(),
-          )) as BlobRecord[];
-          return all
-            .filter((r) => r.key.startsWith(prefix))
-            .map((r) => ({
-              key: r.key,
-              size: r.bytes.byteLength,
-              updatedAtMs: r.updatedAtMs,
-            }));
-        },
-        () => fallback.list(prefix),
-      ),
-    delete: (key) =>
-      withDb(
-        async (db) => {
-          await request(db, "readwrite", (s) => s.delete(key));
-        },
-        () => fallback.delete(key),
-      ),
   };
 }

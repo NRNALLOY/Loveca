@@ -37,17 +37,5 @@ export function createMemoryBlobs(): BlobStore {
       if (!item) throw new Error(`blob not found: ${key}`);
       return `data:${item.contentType};base64,${toBase64(item.bytes)}`;
     },
-    async list(prefix) {
-      return [...store.entries()]
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, v]) => ({
-          key,
-          size: v.bytes.byteLength,
-          updatedAtMs: v.updatedAtMs,
-        }));
-    },
-    async delete(key) {
-      store.delete(key);
-    },
   };
 }

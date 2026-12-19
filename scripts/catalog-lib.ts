@@ -31,9 +31,6 @@ export function makeCtx(sqlite: Database, db: ReturnType<typeof drizzle>): Ctx {
   return {
     db: <S extends Record<string, unknown>>() => localDb as unknown as LocalDb<S>,
     blobs: createMemoryBlobs(),
-    executePrivileged: async () => {
-      throw new Error("not available");
-    },
     invalidateQueries() {},
     refresh: new Map<string, RefreshStatus>(),
   };

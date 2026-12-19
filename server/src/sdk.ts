@@ -22,12 +22,6 @@ export interface BlobHead {
   updatedAtMs: number;
 }
 
-export interface BlobListItem {
-  key: string;
-  size: number;
-  updatedAtMs: number;
-}
-
 /** 小さなファイル置き場（デッキのバックアップなど）。 */
 export interface BlobStore {
   put(
@@ -37,8 +31,6 @@ export interface BlobStore {
   ): Promise<void>;
   head(key: string): Promise<BlobHead | null>;
   getUrl(key: string): Promise<string>;
-  list(prefix: string): Promise<BlobListItem[]>;
-  delete(key: string): Promise<void>;
 }
 
 export const refreshStatusSchema = z.object({
@@ -51,7 +43,6 @@ export type RefreshStatus = z.infer<typeof refreshStatusSchema>;
 export interface Ctx {
   db<S extends Record<string, unknown>>(): LocalDb<S>;
   blobs: BlobStore;
-  executePrivileged(contract: unknown, request: unknown): Promise<any>;
   /** 画面側のデータを取り直させる。 */
   invalidateQueries(): void;
   refresh: Map<string, RefreshStatus>;
@@ -59,7 +50,6 @@ export interface Ctx {
 
 export interface ActionDef<Req extends z.ZodType, Res extends z.ZodType> {
   description?: string;
-  privileged?: unknown[];
   request: Req;
   response: Res;
   handler(ctx: Ctx, args: z.output<Req>): Promise<z.input<Res>> | z.input<Res>;

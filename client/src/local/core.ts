@@ -67,9 +67,6 @@ export function createLocalRuntime(opts: {
   const ctx: Ctx = {
     db: <S extends Record<string, unknown>>() => db as unknown as LocalDb<S>,
     blobs: opts.blobs,
-    executePrivileged: async () => {
-      throw new Error("この環境では使えない機能です");
-    },
     invalidateQueries: opts.invalidate,
     refresh,
   };

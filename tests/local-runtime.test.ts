@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import initSqlJs from "sql.js";
 import * as schema from "../server/src/schema";
 import catalog from "./fixtures/catalog.json";
@@ -120,5 +121,45 @@ describe("ブラウザ内サーバー役", () => {
     const last = (await rt2.call("getState", {})) as any;
     expect(last.decks.map((d: any) => d.name)).toEqual(["コピー"]);
     expect(typeof dup.id).toBe("number");
+  });
+
+  test("カード番号の貼り付け取り込みと、画像URLは公式サイトの住所", async () => {
+    const SQL = await initSqlJs();
+    const bytes = await makeCatalogBytes();
+    const rt = createLocalRuntime({
+      SQL,
+      catalogBytes: bytes,
+      blobs: createMemoryBlobs(),
+      invalidate: () => {},
+    });
+    const [m1, m2] = catalog.cards.filter((c) => c.kind === "メンバー");
+    expect(m1 && m2).toBeTruthy();
+    const imported = (await rt.call("importDeck", {
+      name: "貼り付けデッキ",
+      text: `${m1!.cardNumber} 3枚\n${m2!.cardNumber} 2\nXX-0000-ZZ 4`,
+    })) as any;
+    expect(imported.imported).toBe(5);
+    expect(imported.unmatched).toEqual(["XX-0000-ZZ 4"]);
+    expect("imagesReady" in imported).toBe(false);
+    const state = (await rt.call("getState", {})) as any;
+    expect(state.decks.map((d: any) => d.name)).toEqual(["貼り付けデッキ"]);
+
+    // 画像: 絵の登録があるカードは公式サイトの住所、無いカードは null。
+    rt.db
+      .update(schema.cards)
+      .set({ picture: "test/sample 1.png" })
+      .where(eq(schema.cards.id, m1!.id))
+      .run();
+    const out = (await rt.call("getCardImages", {
+      ids: [m1!.id, m2!.id],
+      size: "large",
+    })) as any;
+    expect(out.images).toEqual([
+      {
+        id: m1!.id,
+        url: "https://llofficial-cardgame.com/wordpress/wp-content/images/cardlist/test/sample%201.png",
+      },
+      { id: m2!.id, url: null },
+    ]);
   });
 });

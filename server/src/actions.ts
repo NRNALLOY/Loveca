@@ -19,7 +19,6 @@ type Ctx,
 import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
-import { contracts } from "./contracts";
 
 const API_BASE = "https://llofficial-cardgame.com/manage/card-list-user";
 const POINT_URL = "https://llofficial-cardgame.com/lovecapointsystem/";
@@ -1406,334 +1405,9 @@ return null;
 // ---------------------------------------------------------------------------
 // Card images
 //
-// The Muse app frame blocks off-origin images, so hotlinking the official
-// image URLs renders as broken images in the app even though the URLs are
-// valid. Instead the server fetches each card image from the official site
-// on first view, stores the bytes in this artifact's blobs, and hands the
-// client an own-origin blob URL. Later views reuse the cached copy.
-//
-// Lightening (2026-12-17): the official PNGs average ~430KB (747 cached =
-// 314MB), so a 60-card grid pulled ~26MB and phones reloaded the page under
-// memory pressure (which also reset the UI to the initial deck tab). Tiles
-// display at ~170 CSS px, so we now transcode once, server-side, to a
-// 384px-wide WebP thumbnail (~35KB, roughly 1/10 the bytes) via the
-// privileged image helper (server/src/privileged.ts) and serve that. Previously cached originals are replaced by their
-// thumbnail on next view (one official-site refetch, since blob bytes cannot
-// be read back through ctx.blobs) and the original blob is deleted.
-//
-// Thumbnail-only serving (2026-12-18): a storage audit found 493 legacy
-// original PNGs (239MB, avg ~485KB) still sitting in blob storage alongside
-// 719 thumbnails (16MB), and the fallback paths below still served those
-// originals whenever thumbnail generation failed — and stored new ones when
-// transcoding failed. Those paths are gone: only WebP thumbnails are ever
-// served or stored, a card whose thumbnails cannot be produced yet renders
-// its imageless state and retries on a later view, and the
-// regenerateCardImages action converts every remaining stored original to
-// thumbnails (and deletes the original) in batches.
+// ブラウザ版: 画像は公式サイトのものを直接表示する（getCardImages がURLを返す）。
+// 以前のMuse版にあった、画像の保存・縮小・キャッシュ用のコードは削除済み。
 // ---------------------------------------------------------------------------
-
-function cardImageKey(row: CardRow): string {
-  const safePicture = row.picture.replace(/[^A-Za-z0-9._-]/g, "_");
-  return `card-images/${row.id}-${safePicture}`;
-}
-
-// Display-size thumbnails: 192px for the solo board/hand/set areas and
-// other small tiles (~95 CSS px), 256px for deck grids (~112 CSS px),
-// 384px for the catalog grid and card detail. The 384px key keeps the
-// v1 name so already-cached thumbnails stay valid.
-export type CardThumbWidth = 192 | 256 | 384;
-const CARD_THUMB_WIDTHS: CardThumbWidth[] = [192, 256, 384];
-
-function cardThumbKey(row: CardRow, width: CardThumbWidth): string {
-  const safePicture = row.picture.replace(/[^A-Za-z0-9._-]/g, "_");
-  return width === 384
-    ? `card-images-thumb/v1-${row.id}-${safePicture}.webp`
-    : `card-images-thumb/v2-${width}-${row.id}-${safePicture}.webp`;
-}
-
-// Concurrent requests for the same uncached image (several tiles, or a
-// retry overlapping a slow first fetch) share one official-site fetch.
-const imageFetchInFlight = new Map<number, Promise<boolean>>();
-// Cards whose thumbnails failed to transcode in this process: do not
-// refetch from the official site on every view; they retry next process.
-const thumbFailed = new Set<number>();
-
-// Bound concurrent official-site fetches (cache hits stay fully parallel):
-// a catalog page asks for 16+ images at once, and bursting the official
-// site is what made tiles fail in the first place.
-const MAX_IMAGE_FETCHES = 4;
-let activeImageFetches = 0;
-const imageFetchWaiters: Array<() => void> = [];
-
-async function withImageFetchSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (activeImageFetches >= MAX_IMAGE_FETCHES) {
-    await new Promise<void>((resolve) => imageFetchWaiters.push(resolve));
-  } else {
-    activeImageFetches += 1;
-  }
-  try {
-    return await fn();
-  } finally {
-    const next = imageFetchWaiters.shift();
-    if (next) next();
-    else activeImageFetches -= 1;
-  }
-}
-
-function bytesToBase64(bytes: ArrayBuffer): string {
-  const view = new Uint8Array(bytes);
-  let binary = "";
-  for (let i = 0; i < view.length; i += 0x8000) {
-    binary += String.fromCharCode(...view.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-/**
- * WebP thumbnails at every display width in one privileged call, from a
- * single official-site fetch: 192px ~8KB, 256px ~12KB, 384px ~35KB
- * (vs ~430KB PNG). Empty map if transcoding is unavailable or fails, in
- * which case no image is served for the card on this view (never the
- * original PNG).
- */
-async function transcodeThumbs(
-  ctx: Ctx,
-  bytes: ArrayBuffer,
-): Promise<Map<CardThumbWidth, Uint8Array>> {
-  const out = new Map<CardThumbWidth, Uint8Array>();
-  try {
-    const result: { thumbs: Array<string | null> } = await ctx.executePrivileged(contracts.transcodeCardThumb, {
-      dataBase64: bytesToBase64(bytes),
-      widths: CARD_THUMB_WIDTHS,
-    });
-    result.thumbs.forEach((dataBase64, i) => {
-      const width = CARD_THUMB_WIDTHS[i];
-      if (!dataBase64 || width === undefined) return;
-      const thumb = base64ToBytes(dataBase64);
-      if (thumb.byteLength > 0 && thumb.byteLength < bytes.byteLength) {
-        out.set(width, thumb);
-      }
-    });
-  } catch {
-    // Fall through with whatever was produced (possibly nothing).
-  }
-  return out;
-}
-
-async function ensureCardImageUrl(
-  ctx: Ctx,
-  row: CardRow,
-  width: CardThumbWidth,
-): Promise<string | null> {
-  if (!row.picture) return null;
-  const key = cardThumbKey(row, width);
-  try {
-    if (await ctx.blobs.head(key)) return await ctx.blobs.getUrl(key);
-  } catch {
-    // Fall through to generation; the put below may still succeed.
-  }
-  // Concurrent requests for the same card (any size) share one
-  // official-site fetch, which generates every size at once.
-  let generation = imageFetchInFlight.get(row.id);
-  if (!generation) {
-    generation = generateCardThumbs(ctx, row).finally(() => {
-      imageFetchInFlight.delete(row.id);
-    });
-    imageFetchInFlight.set(row.id, generation);
-  }
-  const generated = await generation;
-  if (generated) {
-    try {
-      return await ctx.blobs.getUrl(key);
-    } catch {
-      return null;
-    }
-  }
-  // Generation failed (official site unreachable / transcode failure):
-  // any already-cached thumbnail size beats no image. The legacy original
-  // PNG is deliberately NOT served here — serving it was the heavy path
-  // (avg ~485KB per card) this thumbnail system exists to eliminate; the
-  // tile renders its imageless state and retries on a later view.
-  for (const fallbackWidth of CARD_THUMB_WIDTHS) {
-    const fallbackKey = cardThumbKey(row, fallbackWidth);
-    try {
-      if (await ctx.blobs.head(fallbackKey)) {
-        return await ctx.blobs.getUrl(fallbackKey);
-      }
-    } catch {
-      // Keep trying the next fallback.
-    }
-  }
-  return null;
-}
-
-/**
- * Fetches the official image once and stores thumbnails at every display
- * width. Returns false when nothing could be generated (the caller then
- * falls back to any cached thumbnail size). A previously cached original
- * is deleted once thumbnails exist; when transcoding fails nothing new is
- * stored — the original PNG is never (re)stored as a serving copy.
- */
-async function generateCardThumbs(ctx: Ctx, row: CardRow): Promise<boolean> {
-  const originalKey = cardImageKey(row);
-  let hasOriginal = false;
-  try {
-    hasOriginal = (await ctx.blobs.head(originalKey)) !== null;
-  } catch {
-    // Treat as uncached; the put below may still succeed.
-  }
-  if (hasOriginal && thumbFailed.has(row.id)) return false;
-  const fetched = await withImageFetchSlot(async () => {
-    // Retry transient failures (timeout, 429, 5xx, non-image error page):
-    // one burst against the official site used to leave tiles imageless.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
-      }
-      try {
-        const res = await fetch(IMAGE_BASE + encodeURI(row.picture), {
-          signal: AbortSignal.timeout(15000),
-          headers: {
-            "User-Agent": UA,
-            Referer: "https://llofficial-cardgame.com/cardlist/",
-          },
-        });
-        if (res.status === 404) return null;
-        if (!res.ok) continue;
-        const contentType = res.headers.get("content-type") ?? "";
-        if (!contentType.startsWith("image/")) continue;
-        const bytes = await res.arrayBuffer();
-        if (bytes.byteLength === 0 || bytes.byteLength > 5_000_000) {
-          return null;
-        }
-        return { bytes, contentType };
-      } catch {
-        // Timeout / network error: retry.
-      }
-    }
-    return null;
-  });
-  if (!fetched) return false;
-  const thumbs = await transcodeThumbs(ctx, fetched.bytes);
-  if (thumbs.size > 0) {
-    await Promise.all(
-      [...thumbs.entries()].map(([width, thumb]) =>
-        ctx.blobs.put(cardThumbKey(row, width), thumb, {
-          contentType: "image/webp",
-        }),
-      ),
-    );
-    if (hasOriginal) {
-      try {
-        await ctx.blobs.delete(originalKey);
-      } catch {
-        // Orphaned original is harmless.
-      }
-    }
-    return true;
-  }
-  // Transcoding failed: remember it for this process so views do not
-  // refetch on every tile, but store nothing — falling back to storing the
-  // original PNG is what refilled storage with ~485KB images.
-  thumbFailed.add(row.id);
-  return false;
-}
-
-/** Card id encoded in an original (`<id>-…`) or thumbnail (`v1-<id>-…`, `v2-<width>-<id>-…`) blob key. */
-function cardIdFromImageKey(key: string): number | null {
-  const base = key.slice(key.lastIndexOf("/") + 1);
-  const match = base.match(/^(?:v1-|v2-\d+-)?(\d+)-/);
-  return match ? Number(match[1]) : null;
-}
-
-interface CardImageStorageStats {
-  originalCount: number;
-  originalBytes: number;
-  thumbCount: number;
-  thumbBytes: number;
-  totalCount: number;
-  totalBytes: number;
-  cardsWithOriginal: number;
-  cardsWithThumbs: number;
-}
-
-/** Sizes of the stored card images, split into legacy originals vs thumbnails. */
-async function cardImageStorageStats(
-  ctx: Ctx,
-): Promise<CardImageStorageStats> {
-  const [originals, thumbs, all] = await Promise.all([
-    ctx.blobs.list("card-images/"),
-    ctx.blobs.list("card-images-thumb/"),
-    ctx.blobs.list(""),
-  ]);
-  const sum = (list: Array<{ size: number }>) =>
-    list.reduce((a, m) => a + m.size, 0);
-  const idsOf = (list: Array<{ key: string }>) =>
-    new Set(
-      list
-        .map((m) => cardIdFromImageKey(m.key))
-        .filter((id): id is number => id !== null),
-    );
-  return {
-    originalCount: originals.length,
-    originalBytes: sum(originals),
-    thumbCount: thumbs.length,
-    thumbBytes: sum(thumbs),
-    totalCount: all.length,
-    totalBytes: sum(all),
-    cardsWithOriginal: idsOf(originals).size,
-    cardsWithThumbs: idsOf(thumbs).size,
-  };
-}
-
-/**
- * Converts one stored original into thumbnails at every display width and
- * deletes the original. When the thumbnails already exist the original is
- * simply redundant and is deleted without an official-site refetch.
- */
-async function convertStoredOriginal(
-  ctx: Ctx,
-  row: CardRow,
-): Promise<boolean> {
-  const heads = await Promise.all(
-    CARD_THUMB_WIDTHS.map((width) =>
-      ctx.blobs.head(cardThumbKey(row, width)).catch(() => null),
-    ),
-  );
-  if (heads.every((head) => head !== null)) {
-    try {
-      await ctx.blobs.delete(cardImageKey(row));
-    } catch {
-      return false;
-    }
-    return true;
-  }
-  return generateCardThumbs(ctx, row);
-}
-
-/**
- * Pre-generates thumbnails for a set of cards (Deck Log import, solo-play
- * decks) so the first display after import/start never waits on the
- * official site. Cache hits are cheap head checks; missing images are
- * fetched with the same bounded concurrency as normal viewing.
- */
-async function prewarmCardImages(
-  ctx: Ctx,
-  rows: CardRow[],
-): Promise<number> {
-  const unique = [...new Map(rows.map((row) => [row.id, row])).values()];
-  const results = await Promise.all(
-    unique.map((row) => ensureCardImageUrl(ctx, row, 256)),
-  );
-  return results.filter((url) => url !== null).length;
-}
 
 // ---------------------------------------------------------------------------
 // Deck Log (デッキログ / ブシナビ連携)
@@ -2002,9 +1676,8 @@ return searchCatalog(catalog, args);
 }),
 
 getCardImages: defineAction({
-privileged: [contracts.transcodeCardThumb],
 description:
-"Returns own-origin thumbnail WebP URLs for the given card ids at the requested display size (small 192px for board/hand tiles, medium 256px for deck grids, large 384px for catalog/detail), fetching each official card image server-side, transcoding it to light thumbnails at every size, and caching them in the artifact's storage on first view (the app frame blocks direct off-origin images).",
+"Returns the official-site image URL for each given card id (browser version: images are shown straight from the official site; the size argument is accepted for compatibility).",
 request: z.object({
 ids: z.array(z.number().int()).min(1).max(120),
 size: z.enum(["small", "medium", "large"]).default("large"),
@@ -2023,106 +1696,15 @@ const rows = await ctx
 .where(inArray(schema.cards.id, uniqueIds));
 const rowById = new Map(rows.map((row) => [row.id, row]));
 const urlById = new Map<number, string | null>();
-const width: CardThumbWidth =
-args.size === "small" ? 192 : args.size === "medium" ? 256 : 384;
-// Cache hits resolve in parallel; official-site fetches for missing
-// thumbnails are bounded by withImageFetchSlot inside ensureCardImageUrl.
-await Promise.all(
-uniqueIds.map(async (id) => {
+for (const id of uniqueIds) {
 const row = rowById.get(id);
-// ブラウザ版: 画像は公式サイトのものを直接表示する（縮小・保存は行わない）。
 urlById.set(
 id,
 row && row.picture ? IMAGE_BASE + encodeURI(row.picture) : null,
 );
-void width;
-}),
-);
+}
 return {
 images: uniqueIds.map((id) => ({ id, url: urlById.get(id)?? null})),
-};
-},
-}),
-
-cardImageStats: defineAction({
-description:
-"Reports stored card-image sizes: legacy original PNGs vs WebP thumbnails (counts, bytes, distinct cards), for verifying the thumbnail-only storage cleanup.",
-request: z.object({}),
-response: z.object({
-originalCount: z.number(),
-originalBytes: z.number(),
-thumbCount: z.number(),
-thumbBytes: z.number(),
-totalCount: z.number(),
-totalBytes: z.number(),
-cardsWithOriginal: z.number(),
-cardsWithThumbs: z.number(),
-}),
-async handler(ctx) {
-return cardImageStorageStats(ctx);
-},
-}),
-
-regenerateCardImages: defineAction({
-privileged: [contracts.transcodeCardThumb],
-description:
-"Converts stored legacy original card PNGs into the standard WebP thumbnails (192/256/384px) in batches, deleting each original once its thumbnails exist, and reports storage sizes before and after the batch. Idempotent: call again to convert the next batch until remainingOriginals reaches 0.",
-request: z.object({
-limit: z.number().int().min(1).max(600).default(120),
-}),
-response: z.object({
-scannedOriginals: z.number(),
-attempted: z.number(),
-converted: z.number(),
-failed: z.number(),
-remainingOriginals: z.number(),
-originalBytesBefore: z.number(),
-originalBytesAfter: z.number(),
-thumbBytesBefore: z.number(),
-thumbBytesAfter: z.number(),
-totalBytesBefore: z.number(),
-totalBytesAfter: z.number(),
-}),
-async handler(ctx, args) {
-const before = await cardImageStorageStats(ctx);
-const catalog = await getCatalogCache(ctx);
-const originals = await ctx.blobs.list("card-images/");
-const targets: CardRow[] = [];
-for (const meta of originals) {
-const id = cardIdFromImageKey(meta.key);
-const row = id !== null ? catalog.byId.get(id) : undefined;
-if (row) targets.push(row);
-}
-targets.sort((a, b) => a.id - b.id);
-const batch = targets.slice(0, args.limit);
-let attempted = 0;
-let converted = 0;
-const startedAt = Date.now();
-for (let i = 0; i < batch.length; i += 8) {
-// Soft deadline: stop starting new chunks after ~4 minutes so the
-// action returns its progress instead of being cut off; whatever was
-// converted stays converted and the next call resumes the rest.
-if (i > 0 && Date.now() - startedAt > 240_000) break;
-const chunk = batch.slice(i, i + 8);
-const results = await Promise.all(
-chunk.map((row) => convertStoredOriginal(ctx, row).catch(() => false)),
-);
-attempted += chunk.length;
-converted += results.filter(Boolean).length;
-}
-const after = await cardImageStorageStats(ctx);
-return {
-scannedOriginals: before.originalCount,
-attempted,
-converted,
-failed: attempted - converted,
-remainingOriginals: after.originalCount,
-originalBytesBefore: before.originalBytes,
-originalBytesAfter: after.originalBytes,
-thumbBytesBefore: before.thumbBytes,
-thumbBytesAfter: after.thumbBytes,
-totalBytesBefore: before.totalBytes,
-totalBytesAfter: after.totalBytes,
 };
 },
 }),
@@ -2671,9 +2253,8 @@ stats,
 }),
 
 importDeck: defineAction({
-privileged: [contracts.transcodeCardThumb],
 description:
-"Creates a deck from a pasted list of card numbers with counts, reporting lines that did not match, and pre-generates card thumbnails so the imported deck displays without image waits.",
+"Creates a deck from a pasted list of card numbers with counts, reporting lines that did not match.",
 request: z.object({
 name: z.string().trim().min(1).max(80),
 text: z.string().min(1).max(20000),
@@ -2681,7 +2262,6 @@ text: z.string().min(1).max(20000),
 response: z.object({
 id: z.number(),
 imported: z.number(),
-imagesReady: z.number(),
 unmatched: z.array(z.string()),
 }),
 async handler(ctx, args) {
@@ -2718,29 +2298,18 @@ count,
 );
 }
 await writeDeckBackup(ctx);
-// Pre-generate thumbnails during import so the deck grid that opens
-// right after never waits on image loading.
-const cardById = new Map(all.map((c) => [c.id, c]));
-const imagesReady = await prewarmCardImages(
-ctx,
-[...picks.keys()]
-.map((id) => cardById.get(id))
-.filter((c): c is CardRow => c !== undefined),
-);
 ctx.invalidateQueries();
 return {
 id: deck.id,
 imported: [...picks.values()].reduce((a, b) => a + b, 0),
-imagesReady,
 unmatched: unmatched.slice(0, 20),
 };
 },
 }),
 
 importDeckCode: defineAction({
-privileged: [contracts.transcodeCardThumb],
 description:
-"Imports a published Deck Log deck by its deck code (or Deck Log URL) into a new saved deck, matching cards against the synced catalog, and pre-generates every card thumbnail during import so the deck displays immediately without image waits.",
+"Imports a published Deck Log deck by its deck code (or Deck Log URL) into a new saved deck, matching cards against the synced catalog.",
 request: z.object({
 code: z.string().trim().min(1).max(200),
 name: z.string().trim().max(80).default(""),
@@ -2755,7 +2324,6 @@ imported: z.number(),
 memberCount: z.number(),
 liveCount: z.number(),
 energyCount: z.number(),
-imagesReady: z.number(),
 unmatched: z.array(z.string()),
 }),
 async handler(ctx, args) {
@@ -2845,13 +2413,6 @@ const countOf = (kind: string) =>
 .filter((e) => e.card.kind === kind)
 .reduce((a, e) => a + e.count, 0);
 await writeDeckBackup(ctx);
-// Deck Log import display speed is the priority: generate/cache every
-// thumbnail (all display sizes) before returning, so the deck grid
-// that opens right after shows images with no loading wait.
-const imagesReady = await prewarmCardImages(
-ctx,
-[...picks.values()].map((e) => e.card),
-);
 ctx.invalidateQueries();
 return {
 id: deck.id,
@@ -2863,7 +2424,6 @@ imported: [...picks.values()].reduce((a, e) => a + e.count, 0),
 memberCount: countOf("メンバー"),
 liveCount: countOf("ライブ"),
 energyCount: countOf("エネルギー"),
-imagesReady,
 unmatched: unmatched.slice(0, 20),
 };
 },

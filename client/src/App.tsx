@@ -2410,7 +2410,7 @@ function MyDecks({
                   onClick={() => importDeckCode.mutate()}
                   className="rounded-lg bg-[var(--accent)] px-4 py-2 font-bold text-[var(--on-accent)] disabled:opacity-50"
                 >
-                  {importDeckCode.isPending ? "読み取り・画像準備中…" : "取り込む"}
+                  {importDeckCode.isPending ? "読み取り中…" : "取り込む"}
                 </button>
               </div>
               {importDeckCode.isPending && (
