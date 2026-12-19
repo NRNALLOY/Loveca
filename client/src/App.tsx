@@ -20188,11 +20188,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
         </h3>
         <span className="truncate text-center whitespace-nowrap">
           <span className="text-[var(--dim)]">手札 </span>
-          <strong>{p.hand.length}</strong>
+          <strong className="font-display">{p.hand.length}</strong>
         </span>
         <span className="truncate text-center whitespace-nowrap" data-deck-anchor={side}>
           <span className="text-[var(--dim)]">山札 </span>
-          <strong>{p.deck.length}</strong>
+          <strong className="font-display">{p.deck.length}</strong>
         </span>
         <button
           type="button"
@@ -20201,15 +20201,15 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           onClick={() => setListZone({ side, zone: "waiting" })}
         >
           <span className="text-[var(--dim)]">控え </span>
-          <strong>{p.waiting.length}</strong>
+          <strong className="font-display">{p.waiting.length}</strong>
         </button>
         <span className="truncate text-center whitespace-nowrap">
           <span className="text-[var(--dim)]">成功 </span>
-          <strong>{p.success.length}/3</strong>
+          <strong className="font-display">{p.success.length}/3</strong>
         </span>
         <span className="truncate text-center whitespace-nowrap">
           <span className="text-[var(--dim)]">エネ </span>
-          <strong>
+          <strong className="font-display">
             {activeEnergyOf(p)}/{p.energy.length}
           </strong>
         </span>
@@ -20229,7 +20229,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     return (
       <section
         aria-label={`${SIDE_NAMES[side]}の盤面`}
-        className="grid min-h-0 gap-1 overflow-hidden bg-white px-1.5 py-1"
+        className="grid min-h-0 gap-1 overflow-hidden bg-[var(--bg)] px-1.5 py-1"
         style={{
           flexGrow: wideScreen ? (mine ? 1.9 : 0.55) : mine ? 1.3 : 0.7,
           flexBasis: 0,
@@ -22042,7 +22042,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
   );
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 bg-white text-[var(--text)] [--bg:#ffffff] [--surface:#ffffff] [--surface2:#ece7ff] [--text:#221c45] [--dim:#6d639c] [--border:#d9d2f5] [--bad:#d93b4e] [--good:#1d9e6c] [--cyan:#0e7ea3] [--gold:#d9930d]">
+    <div className="solo-night flex h-full min-h-0 min-w-0 bg-[var(--bg)] text-[var(--text)]">
       {/* 盤面列。スマホではこれが全幅、パソコンでは右に情報パネルが並ぶ。
           盤面内部の比率（フレーム一定）は従来どおり。 */}
       <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col gap-0.5">
@@ -22072,11 +22072,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           </button>
         )}
         <div className="min-w-0 flex-1 leading-tight">
-          <p className="min-w-0 truncate whitespace-nowrap text-[15px] font-black tracking-wide">
+          <p className="font-display min-w-0 truncate whitespace-nowrap text-[15px] tracking-wide">
             T{game.turn}・{phaseShort}
           </p>
           <p className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-            <span className="shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5 py-px text-[10px] font-black leading-tight text-pink-700">
+            <span className="shrink-0 rounded-full bg-[var(--accent)]/20 px-1.5 py-px text-[10px] font-black leading-tight text-[var(--accent)]">
               {SIDE_NAMES[game.actor]}
               {game.first === game.actor ? "先攻" : "後攻"}
             </span>
@@ -23234,7 +23234,7 @@ export function App() {
       className={
         fixed
           ? "fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] pb-safe"
-          : "shrink-0 border-t border-[var(--border)] bg-white"
+          : "shrink-0 border-t border-[var(--border)] bg-[var(--surface)]"
       }
     >
       <div className="mx-auto grid max-w-5xl grid-cols-3 lg:max-w-[1500px]">
@@ -23361,10 +23361,10 @@ export function App() {
     return (
       <div
         id="page-top"
-        className="w-full max-w-full overflow-x-clip bg-white text-[var(--text)]"
+        className="solo-night w-full max-w-full overflow-x-clip bg-[var(--bg)] text-[var(--text)]"
       >
-        <SafeAreaTopScrim backgroundColor="#ffffff" />
-        <OneScreen maxWidth="100%" className="bg-white">
+        <SafeAreaTopScrim backgroundColor="#0b0820" />
+        <OneScreen maxWidth="100%" className="bg-[var(--bg)]">
           <OneScreen.Fill className="min-h-0">{tabContent}</OneScreen.Fill>
           {renderNav(false)}
         </OneScreen>

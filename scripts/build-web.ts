@@ -43,6 +43,10 @@ const homeScreenTags = `    <!-- ホーム画面に追加したときのアイ�
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="ラブカ" />
     <meta name="theme-color" content="#fff0f5" />
+    <!-- 一人回し画面の文字（Google Fonts） -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" />
 `;
 const indexPath = join(dist, "index.html");
 const indexHtml = await Bun.file(indexPath).text();

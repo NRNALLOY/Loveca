@@ -170,3 +170,32 @@ textarea {
   .draw-in { animation: none; }
   .draw-back { display: none; }
 }
+
+
+/*
+ * 一人回し画面の見た目「夜のライブ会場」。色と文字だけをここで決める。
+ * （配置・動きは App.tsx 側。ほかの画面には影響しない。）
+ */
+.solo-night {
+  --bg: #0b0820;
+  --surface: #130e2e;
+  --surface2: #1f1745;
+  --text: #f4f1ff;
+  --dim: #b9b2e0;
+  --border: #2c2457;
+  --accent: #ff4fa3;
+  --on-accent: #ffffff;
+  --cyan: #7fe7ff;
+  --gold: #ffd84f;
+  --good: #3ddc97;
+  --bad: #ff6b7a;
+  --live-purple: #2b1a5e;
+  font-family: "M PLUS Rounded 1c", "Hiragino Kaku Gothic ProN", "Hiragino Sans",
+    "Noto Sans JP", "Yu Gothic UI", "Yu Gothic", sans-serif;
+  color-scheme: dark;
+}
+/* 数字・見出しに使う太い飾り文字 */
+.solo-night .font-display {
+  font-family: "Dela Gothic One", "M PLUS Rounded 1c", sans-serif;
+  font-weight: 400;
+}
