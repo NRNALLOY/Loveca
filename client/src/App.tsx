@@ -515,36 +515,25 @@ function BladeHeartValue({ bladeHeart }: { bladeHeart: string }) {
 /** 効果テキスト中の [heart01] などのアイコン表記を絵文字に置き換える。 */
 const BLADE_MARK = "\uE000";
 
-/** ブレードのアイコン（濃いグレーの丸角四角の上に画像を載せる）。 */
-function BladeInlineIcon() {
+/** ブレードのアイコン（背景なしの透過画像）。 */
+function BladeInlineIcon({ className = "h-[1.5em] w-[1.5em] align-[-0.35em]" }: { className?: string }) {
   return (
-    <span
-      role="img"
-      aria-label="ブレード"
-      className="mx-px inline-flex h-[1.6em] w-[1.6em] items-center justify-center rounded-[0.3em] align-[-0.45em]"
-      style={{ backgroundColor: "#555555" }}
-    >
-      <img src="./icons/blade.png" alt="" draggable={false} className="h-[1.4em] w-[1.4em]" />
-    </span>
+    <img
+      src="./icons/blade.png"
+      alt="ブレード"
+      draggable={false}
+      className={`mx-px inline-block ${className}`}
+    />
   );
 }
 
 function renderCardText(text: string): ReactNode {
   const replaced = text
-    .replace(/\[heart0\]/g, "🤍")
-    .replace(/\[heart01\]/g, "🩷")
-    .replace(/\[heart02\]/g, "❤️")
-    .replace(/\[heart03\]/g, "💛")
-    .replace(/\[heart04\]/g, "💚")
-    .replace(/\[heart05\]/g, "💙")
-    .replace(/\[heart06\]/g, "💜")
+    .replace(/\[heart0([0-6])\]/g, (_m, n: string) => `\uE001h${n}\uE002`)
+    .replace(/\[heart0\]/g, "\uE001h0\uE002")
     .replace(/\[ALLハート\]/g, "🌈")
-    .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => {
-      const idx = HEART_COLORS.indexOf(color);
-      const emoji = color === "橙" ? "🧡" : (HEART_EMOJI[idx] ?? "🤍");
-      return `${BLADE_MARK}${emoji}`;
-    })
-    .replace(/\[ALLブレード\]/g, `${BLADE_MARK}🌈`)
+    .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => `\uE001b${color}\uE002`)
+    .replace(/\[ALLブレード\]/g, "\uE001bALL\uE002")
     .replace(/\[ブレード\]/g, BLADE_MARK)
     .replace(/\[スコア\]/g, "🎵")
     .replace(/\[ドロー\]/g, "🃏")
@@ -558,11 +547,34 @@ function renderCardText(text: string): ReactNode {
     ライブ成功時: "live-success",
   };
   const parts = replaced.split(
-    /(\uE000|【(?:登場|起動|自動|常時|ライブ開始時|ライブ成功時)】)/,
+    /(\uE000|\uE001[^\uE002]+\uE002|【(?:登場|起動|自動|常時|ライブ開始時|ライブ成功時)】)/,
   );
   if (parts.length === 1) return replaced;
   return parts.map((part, i) => {
     if (part === BLADE_MARK) return <BladeInlineIcon key={i} />;
+    if (part.startsWith("\uE001")) {
+      const key = part.slice(1, -1);
+      if (key.startsWith("h")) {
+        return (
+          <HeartIcon
+            key={i}
+            index={Number(key.slice(1))}
+            className="mx-px inline-block h-[1.4em] w-[1.4em] align-[-0.3em]"
+          />
+        );
+      }
+      const option = bladeHeartOption(key.slice(1));
+      if (option) {
+        return (
+          <BladeHeartIcon
+            key={i}
+            option={option}
+            className="mx-px inline-block h-[1.5em] w-[1.5em] align-[-0.35em]"
+          />
+        );
+      }
+      return key.slice(1);
+    }
     const m = /^【(.+)】$/.exec(part);
     const icon = m ? TRIGGER_ICONS[m[1] ?? ""] : undefined;
     if (m && icon) {
@@ -19607,9 +19619,14 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   {enterFx.has(m.uid) && (
                     <span
                       aria-hidden="true"
-                      className="enter-label pointer-events-none absolute left-1/2 top-[16%] z-30 whitespace-nowrap rounded-full bg-[var(--accent)] px-3 py-1 text-sm font-black text-[var(--on-accent)] shadow-lg ring-2 ring-white/80"
+                      className="enter-label pointer-events-none absolute left-1/2 top-[16%] z-30 drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]"
                     >
-                      登場
+                      <img
+                        src="./icons/trigger-toujou.png"
+                        alt=""
+                        draggable={false}
+                        className="block h-8 w-auto"
+                      />
                     </span>
                   )}
                   <span
@@ -19638,14 +19655,32 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   {(() => {
                     // 効果で変わったハート・ブレード・コストをカード上に表示する。
                     const d = statDeltaOf(g, side, m, area);
-                    const chips: Array<{ key: string; text: string; tone: "up" | "down" }> = [];
+                    const chips: Array<{ key: string; text: string; node?: ReactNode; tone: "up" | "down" }> = [];
                     const icons = (emoji: string, n: number) =>
                       n > 4 ? `${emoji}×${n}` : emoji.repeat(n);
+                    // 盤面のチップは絵文字ではなく画像アイコンで並べる。
+                    const iconNode = (kind: string, n: number, neg: boolean): ReactNode => {
+                      const one = (k: number) =>
+                        kind === "blade" ? (
+                          <img key={k} src="./icons/blade.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
+                        ) : kind === "all" ? (
+                          <span key={k}>🌈</span>
+                        ) : (
+                          <HeartIcon key={k} index={Number(kind)} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
+                        );
+                      return (
+                        <>
+                          {neg ? "−" : ""}
+                          {n > 4 ? <>{one(0)}×{n}</> : Array.from({ length: n }, (_, k) => one(k))}
+                        </>
+                      );
+                    };
                     d.hearts.forEach((n, i) => {
                       if (n !== 0) {
                         chips.push({
                           key: `h${i}`,
                           text: `${n < 0 ? "−" : ""}${icons(HEART_EMOJI[i] ?? "❤️", Math.abs(n))}`,
+                          node: iconNode(String(i), Math.abs(n), n < 0),
                           tone: n > 0 ? "up" : "down",
                         });
                       }
@@ -19654,6 +19689,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                       chips.push({
                         key: "all",
                         text: `${d.all < 0 ? "−" : ""}${icons("🌈", Math.abs(d.all))}`,
+                        node: iconNode("all", Math.abs(d.all), d.all < 0),
                         tone: d.all > 0 ? "up" : "down",
                       });
                     }
@@ -19661,6 +19697,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                       chips.push({
                         key: "blade",
                         text: `${d.blade < 0 ? "−" : ""}${icons("🗡️", Math.abs(d.blade))}`,
+                        node: iconNode("blade", Math.abs(d.blade), d.blade < 0),
                         tone: d.blade > 0 ? "up" : "down",
                       });
                     }
@@ -19698,7 +19735,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                                 : "bg-[var(--bad)] text-white"
                             }`}
                           >
-                            {c.text}
+                            {c.node ?? c.text}
                           </span>
                         ))}
                       </span>
