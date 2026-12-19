@@ -549,10 +549,35 @@ function renderCardText(text: string): ReactNode {
     .replace(/\[スコア\]/g, "🎵")
     .replace(/\[ドロー\]/g, "🃏")
     .replace(/\[E\]/g, "⚡");
-  if (!replaced.includes(BLADE_MARK)) return replaced;
-  return replaced.split(BLADE_MARK).flatMap((part, i) =>
-    i === 0 ? [part] : [<BladeInlineIcon key={i} />, part],
+  const TRIGGER_ICONS: Record<string, string> = {
+    登場: "toujou",
+    起動: "kidou",
+    自動: "jidou",
+    常時: "joji",
+    ライブ開始時: "live-start",
+    ライブ成功時: "live-success",
+  };
+  const parts = replaced.split(
+    /(\uE000|【(?:登場|起動|自動|常時|ライブ開始時|ライブ成功時)】)/,
   );
+  if (parts.length === 1) return replaced;
+  return parts.map((part, i) => {
+    if (part === BLADE_MARK) return <BladeInlineIcon key={i} />;
+    const m = /^【(.+)】$/.exec(part);
+    const icon = m ? TRIGGER_ICONS[m[1] ?? ""] : undefined;
+    if (m && icon) {
+      return (
+        <img
+          key={i}
+          src={`./icons/trigger-${icon}.png`}
+          alt={`【${m[1]}】`}
+          draggable={false}
+          className="mx-px inline-block h-[1.5em] w-auto align-[-0.4em]"
+        />
+      );
+    }
+    return part;
+  });
 }
 const GROUPS = ["μ's", "Aqours", "虹ヶ咲", "Liella!", "蓮ノ空"];
 
