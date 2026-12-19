@@ -177,12 +177,12 @@ textarea {
  * （配置・動きは App.tsx 側。ほかの画面には影響しない。）
  */
 .solo-night {
-  --bg: #0b0820;
-  --surface: #130e2e;
-  --surface2: #1f1745;
-  --text: #f4f1ff;
-  --dim: #b9b2e0;
-  --border: #2c2457;
+  --bg: #1f1862;
+  --surface: #2d2380;
+  --surface2: #3d3296;
+  --text: #ffffff;
+  --dim: #ddd8ff;
+  --border: #6f61d6;
   --accent: #ff4fa3;
   --on-accent: #ffffff;
   --cyan: #7fe7ff;
@@ -269,3 +269,6 @@ textarea {
   }
   .solo-spot::before, .solo-spot::after { opacity: 0.7; }
 }
+
+.solo-night .card-tile { border-color: transparent; }
+.solo-night .card-tile[aria-pressed="true"] { border-color: var(--accent); }

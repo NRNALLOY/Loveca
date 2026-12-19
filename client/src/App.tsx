@@ -16023,6 +16023,8 @@ interface PerfSummary {
   required: number[];
   owned: number[];
   ownedAll: number;
+  /** 成功時: スコアの内訳（ラベルと点数）。 */
+  breakdown: Array<{ label: string; value: number }>;
 }
 
 /** ライブ判定の結果をポップアップ表示用にまとめる（ライブカードが無ければ null）。 */
@@ -16036,9 +16038,31 @@ function perfSummaryOf(before: SoloGame, after: SoloGame, side: Side): PerfSumma
       score: slot.card.liveScore,
     }));
     const chk = checkLives(after, side);
+    const ap = after.players[side];
+    const breakdown: Array<{ label: string; value: number }> = [];
+    let known = 0;
+    for (const slot of liveCardsOf(ap)) {
+      const v = liveCardScoreOf(slot);
+      known += v;
+      breakdown.push({ label: `ライブカード「${slot.card.name}」`, value: v });
+    }
+    const cheerScore = ap.cheer.reduce((sum, c) => sum + bladeHeartOf(c.card).score, 0);
+    if (cheerScore) {
+      known += cheerScore;
+      breakdown.push({ label: "エール（ブレードハートのスコア）", value: cheerScore });
+    }
+    const granted =
+      ap.scoreBonus + stageMembersOf(ap).reduce((sum, m) => sum + (m.grantedScore ?? 0), 0);
+    if (granted) {
+      known += granted;
+      breakdown.push({ label: "効果で加算されたスコア", value: granted });
+    }
+    const rest = (ap.perfScore ?? 0) - known;
+    if (rest !== 0) breakdown.push({ label: "常時効果などによる加減", value: rest });
     return {
       side,
       success: true,
+      breakdown,
       lives,
       score: after.players[side].perfScore,
       shortages: [],
@@ -16077,6 +16101,7 @@ function perfSummaryOf(before: SoloGame, after: SoloGame, side: Side): PerfSumma
     success: false,
     lives,
     score: null,
+    breakdown: [],
     shortages,
     required: chk.required,
     owned: chk.owned.hearts,
@@ -16934,7 +16959,7 @@ function SoloCardTile({
             }
           : undefined
       }
-      className={`relative block min-h-0 min-w-0 overflow-hidden rounded-md border bg-white text-left ${
+      className={`card-tile relative block min-h-0 min-w-0 overflow-hidden rounded-md border bg-white text-left ${
         fill
           ? `absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 ${
               landscape ? "aspect-[7/5]" : "aspect-[5/7]"
@@ -19621,7 +19646,7 @@ function SoloPlay({
                 marginLeft:
                   handIndex === 0
                     ? 0
-                    : `min(6px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
+                    : `min(2px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
               }}
               className={`relative h-full shrink-0 [container-type:size] hover:z-20 ${
                 isPlaying || (selecting && selected.has(c.uid)) ? "z-20" : ""
@@ -19793,7 +19818,7 @@ function SoloPlay({
     // 文字はカードに重ねない。空き枠の中だけに位置ラベルを出す。
     const stageRow = (
       <div
-className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
+className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
         aria-label={`${SIDE_NAMES[side]}のステージ`}
       >
         {p.stage.map((m, area) => {
@@ -19982,7 +20007,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   type="button"
                   aria-label={boardInfo.label ?? `${AREA_NAMES[area]}を選ぶ`}
                   onClick={boardInfo.onTap}
-                  className="absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-[var(--accent)] bg-[var(--accent)]/15 text-[10px] font-black tracking-widest text-[var(--accent)] ring-2 ring-[var(--accent)]"
+                  className="absolute left-1/2 top-1/2 flex aspect-[5/7] w-[min(100cqw,71.428cqh)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-[var(--accent)] bg-[var(--accent)]/15 text-[10px] font-black tracking-widest text-[var(--accent)] ring-2 ring-[var(--accent)]"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
                   {["LEFT", "CENTER", "RIGHT"][area]}
@@ -19992,7 +20017,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   type="button"
                   aria-label={`${AREA_NAMES[area]}に「${playingEntry.card.name}」を登場させる（${target.label}）`}
                   onClick={() => playToArea(area)}
-                  className={`absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border text-[10px] font-black tracking-widest text-[var(--dim)] ${
+                  className={`absolute left-1/2 top-1/2 flex aspect-[5/7] w-[min(100cqw,71.428cqh)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border text-[10px] font-black tracking-widest text-[var(--dim)] ${
                     target.legal
                       ? "border-[var(--accent)] bg-[var(--accent)]/15 ring-2 ring-[var(--accent)]"
                       : "border-[var(--border)] bg-[var(--surface2)]"
@@ -20004,7 +20029,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
               ) : (
                 <div
                   aria-hidden="true"
-                  className="absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-[var(--border)] text-[10px] font-bold tracking-[0.25em] text-[var(--dim)]"
+                  className="absolute left-1/2 top-1/2 flex aspect-[5/7] w-[min(100cqw,71.428cqh)] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-md border border-[var(--border)] text-[10px] font-bold tracking-[0.25em] text-[var(--dim)]"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
                   {["LEFT", "CENTER", "RIGHT"][area]}
@@ -20035,39 +20060,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     // セットエリアは中央寄りに横に広く使う（3枠を横向きで並べる）。
     // エネルギーは6個×2列=12個の枠を常に表示し、配置済みかどうかと
     // アクティブ/ウェイトだけを示す。枚数が増えても行の高さは変わらない。
-    const successRow = (
-      <div
-        className="flex h-full w-[34%] shrink-0 gap-1"
-        aria-label={`${SIDE_NAMES[side]}の成功ライブ置き場（${p.success.length}/3枚）`}
-      >
-        {[0, 1, 2].map((i) => {
-          const c = p.success[i];
-          return (
-            <div key={i} className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
-              {c ? (
-                <>
-                  <SoloCardTile
-                    fill
-                    landscape
-                    card={c.card}
-                    label={`成功ライブ ${c.card.name} の操作`}
-                    onClick={() => setSheet({ side, zone: "success", uid: c.uid })}
-                  />
-                  {effectIcon(c.uid, c.card, "success")}
-                </>
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="absolute left-1/2 top-1/2 aspect-[7/5] -translate-x-1/2 -translate-y-1/2 rounded-md border border-[var(--border)] bg-[var(--surface2)]/40"
-                  style={{ width: "min(100cqw, 140cqh)" }}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-    );
-
     const energyGrid = (
         <div
           className={
@@ -20173,7 +20165,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           })}
         </div>
         {!mine && energyGrid}
-        {mine && successRow}
       </div>
     );
 
@@ -20304,7 +20295,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     );
 
     const summary = (
-      <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))] items-center gap-1 overflow-hidden px-0.5 text-[11px] leading-none">
+      <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))] items-center gap-1 overflow-hidden px-0.5 text-[11px] leading-none [&_strong]:text-[22px] [&_strong]:leading-none">
         <h3
           className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-1 text-[11px] font-black leading-none ${
             isActor
@@ -20349,6 +20340,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
 
     const stageWrap = mine ? (
       <div className="flex min-h-0 gap-1.5">
+        {successColumn}
         {stageRow}
         {pileColumn}
       </div>
@@ -20371,12 +20363,12 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           flexBasis: 0,
           gridTemplateRows: wideScreen
             ? mine
-              ? "24px minmax(36px, 16%) minmax(0, 1fr) minmax(32px, 48px) minmax(84px, 32%)"
+              ? "36px minmax(36px, 15%) minmax(0, 1fr) minmax(32px, 48px) minmax(84px, 32%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(54px, 22%)"
                 : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
             : mine
-              ? "24px minmax(40px, 14%) minmax(0, 1fr) minmax(40px, auto) minmax(96px, 22%)"
+              ? "34px minmax(40px, 13%) minmax(0, 1fr) minmax(40px, auto) minmax(96px, 22%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(46px, 19%)"
                 : "24px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)",
@@ -20391,7 +20383,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           <div className="flex min-h-0 items-center gap-2 overflow-hidden">
             <div className="flex w-[34%] min-w-0 shrink-0 items-center gap-1.5">
               {energyGrid}
-              <strong className="font-display shrink-0 text-xs text-[var(--gold)]">
+              <strong className="font-display shrink-0 text-xl text-[var(--gold)]">
                 {activeEnergyOf(p)}/{p.energy.length}
               </strong>
             </div>
@@ -20837,9 +20829,21 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           </ul>
           <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
             {r.success ? (
-              <p className="rounded-xl bg-[var(--surface2)] px-3 py-2 font-black">
-                スコア合計 {r.score ?? 0}
-              </p>
+              <div className="rounded-xl bg-[var(--surface2)] px-3 py-2">
+                <p className="text-xs font-black text-[var(--dim)]">スコアの内訳</p>
+                <ul className="mt-1 space-y-0.5 text-sm font-bold">
+                  {r.breakdown.map((b, i) => (
+                    <li key={i} className="flex justify-between gap-2">
+                      <span className="min-w-0 break-words">{b.label}</span>
+                      <span className="font-display shrink-0">{b.value > 0 ? "+" : ""}{b.value}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 flex justify-between border-t border-[var(--border)] pt-2 font-black">
+                  <span>スコア合計</span>
+                  <span className="font-display text-xl">{r.score ?? 0}</span>
+                </p>
+              </div>
             ) : (
               <div className="rounded-xl bg-[var(--surface2)] px-3 py-2">
                 <p className="text-xs font-black text-[var(--dim)]">不足していたもの</p>
@@ -23506,7 +23510,7 @@ export function App() {
         id="page-top"
         className="solo-night w-full max-w-full overflow-x-clip bg-[var(--bg)] text-[var(--text)]"
       >
-        <SafeAreaTopScrim backgroundColor="#0b0820" />
+        <SafeAreaTopScrim backgroundColor="#1f1862" />
         <OneScreen maxWidth="100%" className="bg-[var(--bg)]">
           <OneScreen.Fill className="min-h-0">{tabContent}</OneScreen.Fill>
           {renderNav(false)}
