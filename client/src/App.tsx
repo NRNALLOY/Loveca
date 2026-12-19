@@ -20033,6 +20033,79 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     // セットエリアは中央寄りに横に広く使う（3枠を横向きで並べる）。
     // エネルギーは6個×2列=12個の枠を常に表示し、配置済みかどうかと
     // アクティブ/ウェイトだけを示す。枚数が増えても行の高さは変わらない。
+    const successRow = (
+      <div
+        className="flex h-full w-[34%] shrink-0 gap-1"
+        aria-label={`${SIDE_NAMES[side]}の成功ライブ置き場（${p.success.length}/3枚）`}
+      >
+        {[0, 1, 2].map((i) => {
+          const c = p.success[i];
+          return (
+            <div key={i} className="relative min-h-0 min-w-0 flex-1 [container-type:size]">
+              {c ? (
+                <>
+                  <SoloCardTile
+                    fill
+                    landscape
+                    card={c.card}
+                    label={`成功ライブ ${c.card.name} の操作`}
+                    onClick={() => setSheet({ side, zone: "success", uid: c.uid })}
+                  />
+                  {effectIcon(c.uid, c.card, "success")}
+                </>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="absolute left-1/2 top-1/2 aspect-[7/5] -translate-x-1/2 -translate-y-1/2 rounded-md border border-[var(--border)] bg-[var(--surface2)]/40"
+                  style={{ width: "min(100cqw, 140cqh)" }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+
+    const energyGrid = (
+        <div
+          className={
+            mine
+              ? "grid h-6 min-w-0 flex-1 grid-cols-12 gap-1 sm:h-7"
+              : "grid w-[126px] shrink-0 grid-cols-6 grid-rows-2 gap-1 sm:w-[168px] lg:w-[216px]"
+          }
+          aria-label={`${SIDE_NAMES[side]}のエネルギー（アクティブ${activeEnergyOf(p)}枚・配置${p.energy.length}枚）`}
+        >
+          {Array.from({ length: 12 }, (_, i) => {
+            const e = p.energy[i];
+            if (!e) {
+              return (
+                <span
+                  key={i}
+                  aria-hidden="true"
+                  className="rounded-[4px] border border-[var(--border)] bg-[var(--surface2)]/40"
+                />
+              );
+            }
+            return (
+              <button
+                key={e.uid}
+                type="button"
+                aria-label={`エネルギー${e.wait ? "（ウェイト・横向き）" : "（アクティブ）"}の操作`}
+                onClick={() => setSheet({ side, zone: "energy", uid: e.uid })}
+                className={`flex min-h-0 w-full min-w-0 items-center justify-center overflow-hidden rounded-[4px] border px-0 text-[10px] leading-none ${
+                  e.wait
+                    ? "border-[var(--border)] bg-[var(--surface2)] opacity-50"
+                    : mine
+                      ? "border-[var(--gold)] bg-[var(--gold)] text-black shadow-[0_0_6px_var(--gold)]"
+                      : "border-cyan-300/60 bg-cyan-400/90 text-black"
+                }`}
+              >
+                <span className={e.wait ? "inline-block rotate-90" : ""}>⚡</span>
+              </button>
+            );
+          })}
+        </div>
+    );
     const setRow = (
       <div className="flex min-h-0 gap-1.5">
         <div
@@ -20097,38 +20170,8 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             );
           })}
         </div>
-        <div
-          className="grid w-[126px] shrink-0 grid-cols-6 grid-rows-2 gap-1 sm:w-[168px] lg:w-[216px]"
-          aria-label={`${SIDE_NAMES[side]}のエネルギー（アクティブ${activeEnergyOf(p)}枚・配置${p.energy.length}枚）`}
-        >
-          {Array.from({ length: 12 }, (_, i) => {
-            const e = p.energy[i];
-            if (!e) {
-              return (
-                <span
-                  key={i}
-                  aria-hidden="true"
-                  className="rounded-[4px] border border-[var(--border)] bg-[var(--surface2)]/40"
-                />
-              );
-            }
-            return (
-              <button
-                key={e.uid}
-                type="button"
-                aria-label={`エネルギー${e.wait ? "（ウェイト・横向き）" : "（アクティブ）"}の操作`}
-                onClick={() => setSheet({ side, zone: "energy", uid: e.uid })}
-                className={`flex min-h-0 w-full min-w-0 items-center justify-center overflow-hidden rounded-[4px] border px-0 text-[10px] leading-none ${
-                  e.wait
-                    ? "border-[var(--border)] bg-[var(--surface2)] opacity-50"
-                    : "border-cyan-300/60 bg-cyan-400/90 text-black"
-                }`}
-              >
-                <span className={e.wait ? "inline-block rotate-90" : ""}>⚡</span>
-              </button>
-            );
-          })}
-        </div>
+        {!mine && energyGrid}
+        {mine && successRow}
       </div>
     );
 
@@ -20172,6 +20215,28 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       </div>
     );
 
+    const pileColumn = (
+      <div className="flex w-[64px] shrink-0 flex-col gap-1.5 sm:w-[84px] lg:w-[108px]">
+        <div
+          data-deck-anchor={side}
+          className="flex min-h-0 flex-1 flex-col items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] leading-none shadow-[3px_3px_0_var(--surface2)]"
+          aria-label={`山札${p.deck.length}枚`}
+        >
+          <span className="text-[10px] text-[var(--dim)]">山札</span>
+          <strong className="font-display text-2xl sm:text-3xl">{p.deck.length}</strong>
+        </div>
+        <button
+          type="button"
+          aria-label={`${SIDE_NAMES[side]}の控え室${p.waiting.length}枚を見る`}
+          className="flex min-h-0 flex-1 flex-col items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] leading-none"
+          onClick={() => setListZone({ side, zone: "waiting" })}
+        >
+          <span className="text-[10px] text-[var(--dim)]">控え室</span>
+          <strong className="font-display text-2xl sm:text-3xl">{p.waiting.length}</strong>
+        </button>
+      </div>
+    );
+
     const summary = (
       <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))] items-center gap-1 overflow-hidden px-0.5 text-[11px] leading-none">
         <h3
@@ -20190,7 +20255,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           <span className="text-[var(--dim)]">手札 </span>
           <strong className="font-display">{p.hand.length}</strong>
         </span>
-        <span className="truncate text-center whitespace-nowrap" data-deck-anchor={side}>
+        <span className="truncate text-center whitespace-nowrap" {...(mine ? {} : { "data-deck-anchor": side })}>
           <span className="text-[var(--dim)]">山札 </span>
           <strong className="font-display">{p.deck.length}</strong>
         </span>
@@ -20216,7 +20281,12 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       </div>
     );
 
-    const stageWrap = (
+    const stageWrap = mine ? (
+      <div className="flex min-h-0 gap-1.5">
+        {stageRow}
+        {pileColumn}
+      </div>
+    ) : (
       <div className="flex min-h-0 gap-1.5">
         {successColumn}
         {stageRow}
@@ -20235,12 +20305,12 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           flexBasis: 0,
           gridTemplateRows: wideScreen
             ? mine
-              ? "24px minmax(80px, 20%) minmax(0, 1fr) minmax(150px, 40%)"
+              ? "24px minmax(60px, 16%) minmax(0, 1fr) minmax(36px, 52px) minmax(130px, 32%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(54px, 22%)"
                 : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
             : mine
-              ? "24px minmax(42px, 16%) minmax(0, 1fr) minmax(104px, 24%)"
+              ? "24px minmax(40px, 14%) minmax(0, 1fr) minmax(40px, auto) minmax(96px, 22%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(46px, 19%)"
                 : "24px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)",
@@ -20251,6 +20321,32 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
         {mine && setRow}
         {stageWrap}
         {!mine && setRow}
+        {mine && (
+          <div className="flex min-h-0 items-center gap-2 overflow-hidden">
+            <div className="flex w-[34%] min-w-0 shrink-0 items-center gap-1.5">
+              {energyGrid}
+              <strong className="font-display shrink-0 text-xs text-[var(--gold)]">
+                {activeEnergyOf(p)}/{p.energy.length}
+              </strong>
+            </div>
+            <div
+              aria-label="進行操作"
+              className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:leading-tight"
+            >
+              {renderPendingPanel(g)}
+              {renderPhaseActions(g)}
+              <button
+                type="button"
+                aria-label={`戻る（${history.length}アクション前まで戻せます）`}
+                className={`${smallButtonClass} shrink-0`}
+                onClick={undo}
+                disabled={history.length === 0}
+              >
+                ↩ 戻る
+              </button>
+            </div>
+          </div>
+        )}
         {mine && handRow}
       </section>
     );
@@ -22186,25 +22282,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       </div>
 
       {renderPlayer(game, 0)}
-
-      {/* 進行ボタンは必ず右下。その左隣に「戻る」（回数の制限なし）を置く。
-          ボタン列の最後のボタンが右端に来て、戻るはそのすぐ左に並ぶ。 */}
-      <div
-        aria-label="進行操作"
-        className="flex min-h-[52px] shrink-0 items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 [&>button:nth-last-child(2)]:order-1 [&>p]:overflow-visible [&>p]:whitespace-normal [&>p]:[text-overflow:clip] [&>p]:leading-tight"
-      >
-        {renderPendingPanel(game)}
-        {renderPhaseActions(game)}
-        <button
-          type="button"
-          aria-label={`戻る（${history.length}アクション前まで戻せます）`}
-          className={`${smallButtonClass} shrink-0`}
-          onClick={undo}
-          disabled={history.length === 0}
-        >
-          ↩ 戻る
-        </button>
-      </div>
 
       {renderAssist(game)}
       {renderResolution(game)}
