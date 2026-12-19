@@ -5202,6 +5202,118 @@ function checkLives(g: SoloGame, side: Side): LiveCheck {
 }
 
 /**
+ * ライブ成功率（エールの確率計算）。
+ * 山札の中身は分かっているので、「山札から n 枚（n=ブレード数）を無作為にめくったとき、
+ * 必要ハートを満たせる確率」を数え上げで正確に出す。
+ * 下限＝いまの盤面の数値だけ。上限＝未処理の【ライブ開始時】能力で
+ * ハート／ブレードが最大まで増えた場合（効果の中身は楽観的に見積もる）。
+ */
+interface LiveOdds {
+  low: number;
+  high: number;
+  /** エール済みなら確定（0 か 1）。 */
+  decided: boolean;
+  blades: number;
+  deck: number;
+}
+
+function successChance(
+  g: SoloGame,
+  side: Side,
+  extraHearts: number[],
+  extraAll: number,
+  extraBlades: number,
+): number {
+  const p = g.players[side];
+  const owned = ownedHeartsOf(g, side);
+  const required = requiredHeartsOf(g, side);
+  const baseHearts = owned.hearts.map((n, i) => n + (extraHearts[i] ?? 0));
+  const baseAll = owned.all + extraAll;
+  const n = Math.min(p.deck.length, bladeTotalOf(g, side) + extraBlades);
+  const reqColors = [1, 2, 3, 4, 5, 6].map((i) => required[i] ?? 0);
+  const reqTotal = required.reduce((a, b) => a + b, 0);
+  const allCap = reqColors.reduce((a, b) => a + b, 0);
+  const ok = (hs: number[], tot: number, all: number) => {
+    let deficit = 0;
+    for (let i = 0; i < 6; i += 1) deficit += Math.max(0, reqColors[i]! - hs[i]!);
+    return deficit <= all && tot >= reqTotal;
+  };
+  // 状態: 色ごと（必要数で頭打ち）・合計（必要合計で頭打ち）・ALL（頭打ち）
+  const cap = (hs: number[], tot: number, all: number): [number[], number, number] => [
+    hs.map((v, i) => Math.min(v, reqColors[i]!)),
+    Math.min(tot, reqTotal),
+    Math.min(all, allCap),
+  ];
+  const baseTot = baseHearts.reduce((a, b) => a + b, 0) + baseAll;
+  const [h0, t0, a0] = cap(baseHearts.slice(1, 7), baseTot, baseAll);
+  if (n <= 0) return ok(h0, t0, a0) ? 1 : 0;
+  const keyOf = (hs: number[], tot: number, all: number) => `${hs.join(",")}|${tot}|${all}`;
+  type St = { hs: number[]; tot: number; all: number; ways: number };
+  let layers: Array<Map<string, St>> = Array.from({ length: n + 1 }, () => new Map());
+  layers[0]!.set(keyOf(h0, t0, a0), { hs: h0, tot: t0, all: a0, ways: 1 });
+  for (const c of p.deck) {
+    const bh = cheerBladeHeartOf(p, c.card, c.uid);
+    const convert = p.bladeHeartColorConvert;
+    const add = [0, 0, 0, 0, 0, 0, 0];
+    bh.hearts.forEach((v, i) => {
+      if (!v) return;
+      const idx = convert && i >= 1 && i <= 6 ? convert : i;
+      add[idx] = (add[idx] ?? 0) + v;
+    });
+    const addTot = add.reduce((a, b) => a + b, 0) + bh.all;
+    for (let j = n - 1; j >= 0; j -= 1) {
+      for (const st of [...layers[j]!.values()]) {
+        const hs2 = st.hs.map((v, i) => v + add[i + 1]!);
+        const [h2, t2, a2] = cap(hs2, st.tot + addTot, st.all + bh.all);
+        const k = keyOf(h2, t2, a2);
+        const cur = layers[j + 1]!.get(k);
+        if (cur) cur.ways += st.ways;
+        else layers[j + 1]!.set(k, { hs: h2, tot: t2, all: a2, ways: st.ways });
+      }
+    }
+  }
+  let good = 0;
+  for (const st of layers[n]!.values()) if (ok(st.hs, st.tot, st.all)) good += st.ways;
+  let total = 1;
+  const D = p.deck.length;
+  for (let i = 0; i < n; i += 1) total = (total * (D - i)) / (i + 1);
+  return Math.max(0, Math.min(1, good / total));
+}
+
+function liveOddsOf(g: SoloGame, side: Side): LiveOdds | null {
+  const p = g.players[side];
+  if (p.liveZone.length === 0) return null;
+  if (p.perfResult === "success" || p.perfResult === "fail" || p.perfResult === "none") return null;
+  const blades = bladeTotalOf(g, side);
+  if (g.phase === "performance" && (g.perfStep === "cheer" || g.perfStep === "done")) {
+    return { low: checkLives(g, side).success ? 1 : 0, high: checkLives(g, side).success ? 1 : 0, decided: true, blades, deck: p.deck.length };
+  }
+  const low = successChance(g, side, [], 0, 0);
+  // 上限: 未処理の【ライブ開始時】能力で増えうるハート・ブレードを最大まで足す。
+  const extraHearts = [0, 0, 0, 0, 0, 0, 0];
+  let extraBlades = 0;
+  const sources: Card[] = [];
+  for (const m of stageMembersOf(p)) sources.push(m.card);
+  for (const slot of p.liveZone) sources.push(slot.card);
+  for (const card of sources) {
+    for (const ab of parsedAbilities(card)) {
+      if (!ab.triggers.includes("liveStart") || ab.optionalCost) continue;
+      for (const step of ab.steps) {
+        if (step.type === "gainBlade") extraBlades += Math.max(0, step.count || 0);
+        else if (step.type === "gainHeart") {
+          step.hearts.forEach((v, i) => {
+            extraHearts[i] = (extraHearts[i] ?? 0) + Math.max(0, v || 0);
+          });
+        }
+      }
+    }
+  }
+  const hasExtra = extraBlades > 0 || extraHearts.some((v) => v > 0);
+  const high = hasExtra ? Math.max(low, successChance(g, side, extraHearts, 0, extraBlades)) : low;
+  return { low, high, decided: false, blades, deck: p.deck.length };
+}
+
+/**
  * Surplus hearts at performance determination (official Q&A Q142/Q354):
  * hearts beyond the required hearts, snapshotted so judgment-phase gains
  * do not change them. ALL hearts never become a specific-color surplus
@@ -22354,6 +22466,25 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
             {renderCardText("🗡️")}
             {bladeTotalOf(game, game.actor)}
           </span>
+          {(() => {
+            const odds = liveOddsOf(game, game.actor);
+            if (!odds) return null;
+            const pct = (v: number) => `${Math.round(v * 100)}`;
+            const text = odds.decided
+              ? odds.low >= 1 ? "成功確定" : "失敗確定"
+              : Math.round(odds.low * 100) === Math.round(odds.high * 100)
+                ? `${pct(odds.low)}%`
+                : `${pct(odds.low)}〜${pct(odds.high)}%`;
+            return (
+              <span
+                className="ml-auto flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded-full bg-[var(--surface2)] px-3 py-0.5"
+                aria-label={`ライブ成功率 ${text}（ブレード${odds.blades}枚で山札${odds.deck}枚から計算）`}
+              >
+                <span className="text-[11px] font-black text-[var(--dim)]">ライブ成功率</span>
+                <span className="font-display text-[26px] leading-none text-[var(--gold)]">{text}</span>
+              </span>
+            );
+          })()}
           {actorPlayer.liveZone.length > 0 && (
             <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none text-[var(--text)]">
               ⭐{liveScoreOf(game, game.actor)}
@@ -23595,6 +23726,7 @@ export const soloEngineForTest = {
   liveScoreOf,
   requiredHeartsOf,
   checkLives,
+  liveOddsOf,
   computeSurplus,
   memberHeartsBladeOf,
   playMember,
