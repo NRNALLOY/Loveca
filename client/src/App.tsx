@@ -394,7 +394,7 @@ const BLADE_HEART_OPTIONS: BladeHeartOption[] = [
   { value: "橙", label: "橙ブレードハート", short: "橙", image: bladeHeartOrangeImage },
   { value: "ALL", label: "ALLブレードハート（どの色でも）", short: "ALL", image: bladeHeartAllImage },
   { value: "スコア", label: "スコアブレードハート", short: "スコア", image: "./icons/score.png" },
-  { value: "ドロー", label: "ドローブレードハート", short: "ドロー", glyph: "draw" },
+  { value: "ドロー", label: "ドローブレードハート", short: "ドロー", image: "./icons/draw.png" },
   { value: "無", label: "無色ブレードハート", short: "無色", image: bladeHeartColorlessImage },
   { value: "none", label: "ブレードハートなし", short: "なし", slash: true },
 ];
@@ -422,7 +422,7 @@ function BladeHeartIcon({
         alt=""
         aria-hidden
         draggable={false}
-        className={`${className} shrink-0 object-contain`}
+        className={`${className} shrink-0 object-contain ${option.value === "ドロー" ? "[filter:drop-shadow(0_0_1px_rgba(34,28,69,0.9))_drop-shadow(0_1px_1px_rgba(34,28,69,0.35))]" : ""}`}
       />
     );
   }
