@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import {
   keepPreviousData,
@@ -512,8 +513,24 @@ function BladeHeartValue({ bladeHeart }: { bladeHeart: string }) {
 }
 
 /** 効果テキスト中の [heart01] などのアイコン表記を絵文字に置き換える。 */
-function renderCardText(text: string): string {
-  return text
+const BLADE_MARK = "\uE000";
+
+/** ブレードのアイコン（濃いグレーの丸角四角の上に画像を載せる）。 */
+function BladeInlineIcon() {
+  return (
+    <span
+      role="img"
+      aria-label="ブレード"
+      className="mx-px inline-flex h-[1.6em] w-[1.6em] items-center justify-center rounded-[0.3em] align-[-0.45em]"
+      style={{ backgroundColor: "#555555" }}
+    >
+      <img src="./icons/blade.png" alt="" draggable={false} className="h-[1.4em] w-[1.4em]" />
+    </span>
+  );
+}
+
+function renderCardText(text: string): ReactNode {
+  const replaced = text
     .replace(/\[heart0\]/g, "🤍")
     .replace(/\[heart01\]/g, "🩷")
     .replace(/\[heart02\]/g, "❤️")
@@ -525,13 +542,17 @@ function renderCardText(text: string): string {
     .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => {
       const idx = HEART_COLORS.indexOf(color);
       const emoji = color === "橙" ? "🧡" : (HEART_EMOJI[idx] ?? "🤍");
-      return `🗡️${emoji}`;
+      return `${BLADE_MARK}${emoji}`;
     })
-    .replace(/\[ALLブレード\]/g, "🗡️🌈")
-    .replace(/\[ブレード\]/g, "🗡️")
+    .replace(/\[ALLブレード\]/g, `${BLADE_MARK}🌈`)
+    .replace(/\[ブレード\]/g, BLADE_MARK)
     .replace(/\[スコア\]/g, "🎵")
     .replace(/\[ドロー\]/g, "🃏")
     .replace(/\[E\]/g, "⚡");
+  if (!replaced.includes(BLADE_MARK)) return replaced;
+  return replaced.split(BLADE_MARK).flatMap((part, i) =>
+    i === 0 ? [part] : [<BladeInlineIcon key={i} />, part],
+  );
 }
 const GROUPS = ["μ's", "Aqours", "虹ヶ咲", "Liella!", "蓮ノ空"];
 
