@@ -94,3 +94,10 @@ GitHub からの取得が失敗するときの代わりです。
 - 画像の取り方: `getCardImages` は公式サイトのURLをそのまま返す（縮小・保存はしない）
 - 元の引き継ぎ資料: `HANDOVER-ORIGINAL.md`。カード効果の裁定は `docs/loveca-ability-rulings.md`
 - 開発確認用: `bun scripts/seed-fixture-catalog.ts public/data` で仮のカードデータを作れる（本番では使わない。作った場合は `public/data` を空に戻すこと）
+
+---
+
+## このアプリの更新について
+- 修正や機能追加は、Claude に依頼すると、このリポジトリへ直接反映されます
+- 反映されると、自動でテストが走り、問題がなければ数分で公開が更新されます
+- 公開が更新されたら、アプリを再読み込み（F5）してください
