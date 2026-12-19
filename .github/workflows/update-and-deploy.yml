@@ -1,0 +1,71 @@
+name: カード更新と公開
+
+on:
+  schedule:
+    # 毎日 日本時間の午前4時ごろ（UTC 19:00）に、公式サイトの新カードを確認する
+    - cron: "0 19 * * *"
+  # 手動実行（Actions タブの「Run workflow」ボタン）
+  workflow_dispatch:
+  # ファイルを更新したときも公開し直す
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: 部品をインストール
+        run: bun install
+
+      - name: 自動テスト（壊れたまま公開しないための確認）
+        run: bun test tests/
+
+      - name: 公式サイトからカードリストを更新
+        id: catalog
+        run: bun run catalog
+        # 取得に失敗しても、今あるカードデータのまま公開を続ける
+        continue-on-error: true
+
+      - name: 取得失敗の警告
+        if: steps.catalog.outcome == 'failure'
+        run: echo "::warning::カードリストの更新に失敗しました。前回のデータのまま公開します。"
+
+      - name: 更新があれば保存
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data
+          if ! git diff --cached --quiet; then
+            git commit -m "カードリストを更新"
+            git push
+          fi
+
+      - name: 公開用ファイルを作成
+        run: bun run build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
