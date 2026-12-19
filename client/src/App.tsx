@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -326,6 +327,31 @@ const TAG_ICONS: Record<string, string> = {
   バニラ: "⚪",
 };
 
+/** 能力の種類で絞り込むボタン（タグ名と、対応するアイコン画像）。 */
+const ABILITY_TRIGGER_FILTERS: Array<{ tag: string; icon: string }> = [
+  { tag: "登場時", icon: "toujou" },
+  { tag: "起動", icon: "kidou" },
+  { tag: "自動", icon: "jidou" },
+  { tag: "常時", icon: "joji" },
+  { tag: "ライブ開始時", icon: "live-start" },
+  { tag: "ライブ成功時", icon: "live-success" },
+];
+/** 効果の内容で絞り込むタグ。 */
+const ABILITY_EFFECT_FILTERS = [
+  "ドロー",
+  "サーチ",
+  "回収",
+  "エネルギー加速",
+  "ハート付与",
+  "ブレード付与",
+  "アクティブ化",
+  "ウェイト",
+  "スコアアップ",
+  "バトンタッチ",
+  "控え室送り",
+  "手札交換",
+];
+
 function tagLabel(tag: string): string {
   const icon = TAG_ICONS[tag];
   return icon ? `${icon} ${tag}` : tag;
@@ -369,8 +395,8 @@ const BLADE_HEART_OPTIONS: BladeHeartOption[] = [
   { value: "紫", label: "紫ブレードハート", short: "紫", image: bladeHeartPurpleImage },
   { value: "橙", label: "橙ブレードハート", short: "橙", image: bladeHeartOrangeImage },
   { value: "ALL", label: "ALLブレードハート（どの色でも）", short: "ALL", image: bladeHeartAllImage },
-  { value: "スコア", label: "スコアブレードハート", short: "スコア", glyph: "score" },
-  { value: "ドロー", label: "ドローブレードハート", short: "ドロー", glyph: "draw" },
+  { value: "スコア", label: "スコアブレードハート", short: "スコア", image: "./icons/score.png" },
+  { value: "ドロー", label: "ドローブレードハート", short: "ドロー", image: "./icons/draw.png" },
   { value: "無", label: "無色ブレードハート", short: "無色", image: bladeHeartColorlessImage },
   { value: "none", label: "ブレードハートなし", short: "なし", slash: true },
 ];
@@ -1251,6 +1277,10 @@ function Catalog({
   const [drawBladeHeart, setDrawBladeHeart] = useState(false);
   // ライブカードのスコア（"" = 指定なし）。選ぶと種類はライブに切り替わる。
   const [liveScore, setLiveScore] = useState("");
+  // 能力（効果の種類・効果タグ）での絞り込み。選んだものをすべて持つカードだけ表示する。
+  const [abilityTags, setAbilityTags] = useState<string[]>([]);
+  // 商品（収録パック）ごとに見出しで区切って表示する。
+  const [byProduct, setByProduct] = useState(true);
   // Minimum hearts per color (member possessed / live required), 桃/赤/黄/緑/青/紫 order (0 = 指定なし).
   const [heartMins, setHeartMins] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   // 詳細検索（絞り込みパネル）は開閉せず、最初から固定で表示する。
@@ -1268,6 +1298,7 @@ function Catalog({
     drawBladeHeart,
     liveScore: liveScore ? Number(liveScore) : null,
     heartMins,
+    abilityTags,
   };
   // Page through with offset instead of growing `limit`: the server caps
   // limit at 120, so the old limit += 60 broke on the second 「もっと見る」
@@ -1301,6 +1332,7 @@ function Catalog({
     (bladeHeart ? 1 : 0) +
     (drawBladeHeart ? 1 : 0) +
     (liveScore ? 1 : 0) +
+    (abilityTags.length > 0 ? 1 : 0) +
     (heartMins.some((min) => min > 0) ? 1 : 0) +
     // P優先は初期状態ONなので、外したときだけ条件として数える。
     (!pOnly ? 1 : 0);
@@ -1323,6 +1355,7 @@ function Catalog({
     setBladeHeart("");
     setDrawBladeHeart(false);
     setLiveScore("");
+    setAbilityTags([]);
     setHeartMins([0, 0, 0, 0, 0, 0]);
   };
   return (
@@ -1562,6 +1595,75 @@ function Catalog({
             </div>
           </div>
 
+          <div className="col-span-2 sm:col-span-3">
+            <p className="text-xs font-bold text-[var(--dim)]">
+              能力（効果の種類）— 選んだものをすべて持つカードを表示
+              {abilityTags.length > 0 ? (
+                <span className="ml-2 font-black text-[var(--accent)]">
+                  {abilityTags.join("＋")}を選択中
+                </span>
+              ) : null}
+            </p>
+            <div
+              className="mt-1.5 flex flex-wrap gap-1.5"
+              role="group"
+              aria-label="能力の種類で絞り込む（複数選択可、選んだものをすべて持つカード）"
+            >
+              {ABILITY_TRIGGER_FILTERS.map(({ tag, icon }) => {
+                const active = abilityTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${tag}の能力で絞り込む`}
+                    onClick={() =>
+                      setAbilityTags((prev) =>
+                        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+                      )
+                    }
+                    className={`flex min-h-9 items-center rounded-lg px-1.5 py-1 ${
+                      active
+                        ? "bg-[var(--surface2)] ring-2 ring-[var(--accent)]"
+                        : "border border-[var(--border)] bg-[var(--surface)] opacity-70"
+                    }`}
+                  >
+                    <img
+                      src={`./icons/trigger-${icon}.png`}
+                      alt={tag}
+                      draggable={false}
+                      className="block h-6 w-auto"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="効果の内容で絞り込む（複数選択可）">
+              {ABILITY_EFFECT_FILTERS.map((tag) => {
+                const active = abilityTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      setAbilityTags((prev) =>
+                        prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+                      )
+                    }
+                    className={`min-h-8 rounded-full px-2.5 py-1 text-xs font-black ${
+                      active
+                        ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                        : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
+                    }`}
+                  >
+                    {tagLabel(tag)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
             ユニット
             <select
@@ -1690,6 +1792,16 @@ function Catalog({
                 （Pがないものは通常版）
               </span>
             </label>
+            <label className="flex items-center gap-2 text-sm font-bold">
+              <input
+                type="checkbox"
+                aria-label="商品ごとに区切って表示"
+                checked={byProduct}
+                onChange={(e) => setByProduct(e.target.checked)}
+                className="h-5 w-5 accent-[var(--accent)]"
+              />
+              商品ごとに区切って表示
+            </label>
           </div>
       </div>
 
@@ -1715,14 +1827,21 @@ function Catalog({
       )}
 
       <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-        {searchCardsList.map((card) => (
-          <CardTile
-            key={card.id}
-            card={card}
-            count={hasDeck ? (deckCounts.get(card.id) ?? 0) : null}
-            onCount={hasDeck ? (next) => onCount(card, next) : null}
-            onOpen={() => onOpen(card.id)}
-          />
+        {searchCardsList.map((card, i) => (
+          <Fragment key={card.id}>
+            {byProduct &&
+              (i === 0 || searchCardsList[i - 1]?.expansionName !== card.expansionName) && (
+                <h3 className="col-span-full mt-2 border-b border-[var(--border)] pb-1 text-sm font-black text-[var(--accent)] first:mt-0">
+                  {card.expansionName || "その他"}
+                </h3>
+              )}
+            <CardTile
+              card={card}
+              count={hasDeck ? (deckCounts.get(card.id) ?? 0) : null}
+              onCount={hasDeck ? (next) => onCount(card, next) : null}
+              onOpen={() => onOpen(card.id)}
+            />
+          </Fragment>
         ))}
       </div>
 

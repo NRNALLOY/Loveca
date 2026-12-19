@@ -980,6 +980,8 @@ export interface CatalogSearchArgs {
   drawBladeHeart: boolean;
   liveScore: number | null;
   heartMins: number[];
+  /** 能力の種類・効果タグ（登場時・起動・ドローなど）。選んだものをすべて持つカードだけ。 */
+  abilityTags?: string[];
   limit: number;
   offset: number;
 }
@@ -1035,6 +1037,12 @@ export function searchCatalog(
     )
       continue;
     if (heartMins.length > 0 && !matchesHeartMins(c, p.hearts, heartMins))
+      continue;
+    if (
+      args.abilityTags &&
+      args.abilityTags.length > 0 &&
+      !args.abilityTags.every((t) => p.tags.includes(t))
+    )
       continue;
     // 検索対象はカード自体の情報のみ（cardMatchesKeyword 参照）。
     // 収録商品名は対象外: 「プレミアム」の部分文字列「ミア」などで
@@ -1660,6 +1668,7 @@ heartMins: z
 .array(z.number().int().min(0).max(9))
 .length(6)
 .default([0, 0, 0, 0, 0, 0]),
+abilityTags: z.array(z.string().max(20)).max(20).default([]),
 limit: z.number().int().min(1).max(120).default(60),
 offset: z.number().int().min(0).default(0),
 }),
