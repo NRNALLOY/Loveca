@@ -15755,6 +15755,77 @@ function doCheer(g: SoloGame, side: Side, extra = 0) {
   return { revealed, drawIcons: newDrawIcons };
 }
 
+interface PerfSummary {
+  side: Side;
+  success: boolean;
+  lives: Array<{ name: string; score: number | null }>;
+  score: number | null;
+  /** 失敗時: 不足している要素（表示用の文章）。 */
+  shortages: string[];
+  required: number[];
+  owned: number[];
+  ownedAll: number;
+}
+
+/** ライブ判定の結果をポップアップ表示用にまとめる（ライブカードが無ければ null）。 */
+function perfSummaryOf(before: SoloGame, after: SoloGame, side: Side): PerfSummary | null {
+  const result = after.players[side].perfResult;
+  if (result !== "success" && result !== "fail") return null;
+  if (before.players[side].perfResult === result) return null;
+  if (result === "success") {
+    const lives = after.players[side].liveZone.map((slot) => ({
+      name: slot.card.name,
+      score: slot.card.liveScore,
+    }));
+    const chk = checkLives(after, side);
+    return {
+      side,
+      success: true,
+      lives,
+      score: after.players[side].perfScore,
+      shortages: [],
+      required: chk.required,
+      owned: chk.owned.hearts,
+      ownedAll: chk.owned.all,
+    };
+  }
+  const chk = checkLives(before, side);
+  const lives = before.players[side].liveZone.map((slot) => ({
+    name: slot.card.name,
+    score: slot.card.liveScore,
+  }));
+  const shortages: string[] = [];
+  if (before.players[side].cannotLiveTurn) {
+    shortages.push("このターンはライブできない効果がかかっています");
+  }
+  let wild = chk.owned.all;
+  const lacking: string[] = [];
+  for (let i = 1; i < 7; i += 1) {
+    let d = Math.max(0, (chk.required[i] ?? 0) - (chk.owned.hearts[i] ?? 0));
+    const use = Math.min(wild, d);
+    wild -= use;
+    d -= use;
+    if (d > 0) lacking.push(`${HEART_EMOJI[i]}×${d}`);
+  }
+  if (lacking.length > 0) shortages.push(`色が足りない：${lacking.join(" ")}`);
+  const ownedTotal = chk.owned.hearts.reduce((a, b) => a + b, 0) + chk.owned.all;
+  const requiredTotal = chk.required.reduce((a, b) => a + b, 0);
+  if (ownedTotal < requiredTotal) {
+    shortages.push(`ハートの合計が${requiredTotal - ownedTotal}個足りない（必要${requiredTotal}／あり${ownedTotal}）`);
+  }
+  if (shortages.length === 0) shortages.push("必要ハートを満たせませんでした");
+  return {
+    side,
+    success: false,
+    lives,
+    score: null,
+    shortages,
+    required: chk.required,
+    owned: chk.owned.hearts,
+    ownedAll: chk.owned.all,
+  };
+}
+
 /** 必要ハート判定。失敗なら全ライブを控え室へ（8.3.17）。 */
 function judgePerformance(g: SoloGame, side: Side) {
   if (g.phase !== "performance" || g.actor !== side || g.perfStep !== "cheer") {
@@ -17064,7 +17135,10 @@ function SoloPlay({
   const [resolutionTextOpen, setResolutionTextOpen] = useState(false);
   // 成功ライブへ置くカードの選択モーダル。
   const [successPickOpen, setSuccessPickOpen] = useState(false);
-  const [skipSuccessAsk, setSkipSuccessAsk] = useState(false);
+  const [placeConfirm, setPlaceConfirm] = useState<
+    { kind: "place"; uid: number; name: string } | { kind: "skip" } | null
+  >(null);
+  const [perfPopup, setPerfPopup] = useState<PerfSummary | null>(null);
   // メンバー登場: 確認シートではなく、手札で選んだメンバーを
   // 登場エリア（バトンタッチならバトン元のメンバー）にタッチして出す。
   const [playSelection, setPlaySelection] = useState<{
@@ -17247,7 +17321,12 @@ function SoloPlay({
   // 成功ライブへ置くカードは別画面ではなく、セットエリアのカードを
   // 盤面で直接タップして選ぶ（控え室からの代替だけモーダルを使う）。
   useEffect(() => {
-    setSuccessPickOpen(false);
+    setPlaceConfirm(null);
+    const g = gameRef.current;
+    // 自分の番になったら、成功ライブに置くカードの確認ポップアップを自動で開く。
+    setSuccessPickOpen(
+      judgmentPendingSide !== undefined && !!g && !isAiControlled(g, judgmentPendingSide),
+    );
   }, [judgmentPendingSide, game?.turn]);
 
   const resolutionKey = game?.activeResolution
@@ -17326,6 +17405,13 @@ function SoloPlay({
       if (moved.length > 0) milled.push({ side, cards: moved.map((c) => c.card) });
     }
     if (milled.length > 0) setMilledQueue((q) => [...q, ...milled]);
+    // ライブ判定の結果（成功ならスコア、失敗なら不足要素）をポップアップで見せる。
+    for (const side of [0, 1] as Side[]) {
+      if (isAiControlled(current, side)) continue;
+      if (current.players[side].dummy) continue;
+      const summary = perfSummaryOf(current, next, side);
+      if (summary) setPerfPopup(summary);
+    }
     gameRef.current = next;
     setGame(next);
     setNotice("");
@@ -17350,6 +17436,8 @@ function SoloPlay({
     setPlaySelection(null);
     setCheerCenterSide(null);
     setMilledQueue([]);
+    setPerfPopup(null);
+    setPlaceConfirm(null);
   }, []);
 
   // 起動能力をやめる: 発動前の状態まで戻す（コストも使用回数も元に戻る）。
@@ -18915,21 +19003,19 @@ function SoloPlay({
           <p className="min-w-0 flex-1 truncate text-xs font-bold leading-snug">
             {sideLabel(g, pendingSide)}：成功ライブをセットエリアでタップ
           </p>
-          {altSuccessRefOf(g, pendingSide) && (
-            <button
-              type="button"
-              className={subButtonClass}
-              onClick={() => setSuccessPickOpen(true)}
-            >
-              控え室から選ぶ
-            </button>
-          )}
           <button
             type="button"
             className={subButtonClass}
-            onClick={() => setSkipSuccessAsk(true)}
+            onClick={() => setPlaceConfirm({ kind: "skip" })}
           >
             置かない
+          </button>
+          <button
+            type="button"
+            className={primaryButtonClass}
+            onClick={() => setSuccessPickOpen(true)}
+          >
+            成功ライブを選ぶ
           </button>
         </>
       );
@@ -19691,7 +19777,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                       }
                       onClick={() => {
                         if (judgmentPick) {
-                          apply((x) => moveSuccessLive(x, side, slot.uid));
+                          setPlaceConfirm({ kind: "place", uid: slot.uid, name: slot.card.name });
                         } else if (liveSetting) {
                           doubleTapLive(`live-${slot.uid}`, () =>
                             apply((x) => unsetLiveCard(x, side, slot.uid)),
@@ -20213,43 +20299,121 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     );
   };
 
-  const renderSkipSuccessAsk = (g: SoloGame) => {
-    if (!skipSuccessAsk) return null;
+  const renderPlaceConfirm = (g: SoloGame) => {
+    if (!placeConfirm) return null;
     const side = g.phase === "judgment" ? g.judgment?.pending[0] : undefined;
     if (side === undefined) return null;
+    const isSkip = placeConfirm.kind === "skip";
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+        className="fixed inset-0 z-[55] flex items-center justify-center bg-black/55 p-4"
         role="dialog"
         aria-modal="true"
-        aria-label="成功ライブに置かない確認"
-        onClick={() => setSkipSuccessAsk(false)}
+        aria-label="成功ライブ置き場の確認"
+        onClick={() => setPlaceConfirm(null)}
       >
         <div
           className="w-full max-w-sm rounded-2xl bg-[var(--surface)] p-4"
           onClick={(e) => e.stopPropagation()}
         >
-          <p className="font-black">成功ライブ置き場にカードを置きませんか？</p>
+          <p className="font-black">
+            {isSkip
+              ? "成功ライブ置き場にカードを置きませんか？"
+              : `「${placeConfirm.name}」を成功ライブ置き場に置きますか？`}
+          </p>
           <p className="mt-2 text-sm text-[var(--dim)]">
-            置かない場合、ライブ置き場のカードはターン終了時にすべて控え室へ行きます。
+            {isSkip
+              ? "置かない場合、ライブ置き場のカードはターン終了時にすべて控え室へ行きます。"
+              : "ほかのライブ置き場のカードは、ターン終了時に控え室へ行きます。"}
           </p>
           <div className="mt-4 flex justify-end gap-2">
             <button
               type="button"
               className="rounded-xl bg-[var(--surface2)] px-4 py-2 font-black"
-              onClick={() => setSkipSuccessAsk(false)}
+              onClick={() => setPlaceConfirm(null)}
             >
               キャンセル
             </button>
             <button
               type="button"
-              className="rounded-xl bg-[var(--accent)] px-4 py-2 font-black text-white"
+              className="rounded-xl bg-[var(--accent)] px-4 py-2 font-black text-[var(--on-accent)]"
               onClick={() => {
-                setSkipSuccessAsk(false);
-                apply((x) => skipSuccessLive(x, side));
+                const c = placeConfirm;
+                setPlaceConfirm(null);
+                setSuccessPickOpen(false);
+                if (c.kind === "skip") apply((x) => skipSuccessLive(x, side));
+                else apply((x) => moveSuccessLive(x, side, c.uid));
               }}
             >
-              置かないで確定
+              {isSkip ? "置かないで確定" : "置く"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderPerfPopup = () => {
+    const r = perfPopup;
+    if (!r) return null;
+    return (
+      <div
+        className="fixed inset-0 z-[58] flex items-center justify-center bg-black/55 p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="ライブ結果"
+      >
+        <div className="flex max-h-[85dvh] w-full max-w-sm flex-col overflow-hidden rounded-2xl bg-[var(--surface)] p-4">
+          <p
+            className={`text-lg font-black ${r.success ? "text-[var(--good,#16a34a)]" : "text-[var(--bad)]"}`}
+          >
+            {r.success ? "ライブ成功！" : "ライブ失敗"}
+          </p>
+          <ul className="mt-2 space-y-0.5 text-sm font-bold">
+            {r.lives.map((l, i) => (
+              <li key={i}>
+                「{l.name}」{l.score !== null ? `（スコア${l.score}）` : ""}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
+            {r.success ? (
+              <p className="rounded-xl bg-[var(--surface2)] px-3 py-2 font-black">
+                スコア合計 {r.score ?? 0}
+              </p>
+            ) : (
+              <div className="rounded-xl bg-[var(--surface2)] px-3 py-2">
+                <p className="text-xs font-black text-[var(--dim)]">不足していたもの</p>
+                <ul className="mt-1 space-y-0.5 text-sm font-bold">
+                  {r.shortages.map((t, i) => (
+                    <li key={i}>・{t}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs text-[var(--dim)]">
+                  必要：
+                  {r.required
+                    .map((n, i) => (n > 0 ? `${HEART_EMOJI[i]}×${n}` : ""))
+                    .filter(Boolean)
+                    .join(" ") || "なし"}
+                  　持っていた：
+                  {[
+                    ...r.owned.map((n, i) => (n > 0 ? `${HEART_EMOJI[i]}×${n}` : "")),
+                    r.ownedAll > 0 ? `🌈×${r.ownedAll}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || "なし"}
+                </p>
+                <p className="mt-1 text-xs text-[var(--dim)]">ライブカードは控え室へ置かれました。</p>
+              </div>
+            )}
+          </div>
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              className="rounded-xl bg-[var(--accent)] px-5 py-2 font-black text-[var(--on-accent)]"
+              onClick={() => setPerfPopup(null)}
+            >
+              確認した
             </button>
           </div>
         </div>
@@ -20263,33 +20427,24 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     if (pendingSide === undefined) return null;
     if (isAiControlled(g, pendingSide)) return null;
     const p = g.players[pendingSide];
+    const score = g.judgment?.scores[pendingSide];
     return (
       <div
         className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center"
         role="dialog"
         aria-modal="true"
         aria-label="成功ライブに置くカードを選ぶ"
-        onClick={() => setSuccessPickOpen(false)}
       >
         <div
           className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
-            <p className="min-w-0 font-black">
-              {sideLabel(g, pendingSide)}：成功ライブ置き場へ置くカードを1枚選んでください
-            </p>
-            <button
-              type="button"
-              aria-label="成功ライブ選択を閉じて盤面で選ぶ"
-              className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
-              onClick={() => setSuccessPickOpen(false)}
-            >
-              ✕
-            </button>
-          </div>
+          <p className="font-black">
+            {sideLabel(g, pendingSide)}：成功ライブ置き場に置くカードを選んでください
+          </p>
           <p className="mt-1 text-xs text-[var(--dim)]">
-            選んだカードが成功ライブになります（現在{p.success.length}/3枚）。残りは控え室へ行きます。
+            {score !== null && score !== undefined ? `今回のスコア ${score}。` : ""}
+            選んだカードが成功ライブになります（現在{p.success.length}/3枚）。置かないことも選べます。残りは控え室へ行きます。
           </p>
           <SoloCardPager
             label="成功ライブに置くカード"
@@ -20299,6 +20454,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                 .map((slot) => (
                   <SoloCardTile
                     key={slot.uid}
+                    landscape
                     card={slot.card}
                     sub={
                       slot.card.liveScore !== null
@@ -20306,10 +20462,9 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                         : undefined
                     }
                     label={`${slot.card.name}を成功ライブに置く`}
-                    onClick={() => {
-                      setSuccessPickOpen(false);
-                      apply((x) => moveSuccessLive(x, pendingSide, slot.uid));
-                    }}
+                    onClick={() =>
+                      setPlaceConfirm({ kind: "place", uid: slot.uid, name: slot.card.name })
+                    }
                   />
                 )),
               ...(() => {
@@ -20322,25 +20477,34 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   .map((c) => (
                     <SoloCardTile
                       key={c.uid}
+                      landscape
                       card={c.card}
                       sub="控え室から"
                       label={`${c.card.name}を控え室から成功ライブに置く`}
-                      onClick={() => {
-                        setSuccessPickOpen(false);
-                        apply((x) => moveSuccessLive(x, pendingSide, c.uid));
-                      }}
+                      onClick={() =>
+                        setPlaceConfirm({ kind: "place", uid: c.uid, name: c.card.name })
+                      }
                     />
                   ));
               })(),
             ]}
           />
-          <button
-            type="button"
-            className="sticky bottom-0 mt-4 w-full rounded-xl bg-[var(--surface2)] py-2.5 font-black"
-            onClick={() => setSuccessPickOpen(false)}
-          >
-            盤面で選ぶ
-          </button>
+          <div className="sticky bottom-0 mt-4 flex justify-end gap-2 bg-[var(--surface)] pt-2">
+            <button
+              type="button"
+              className="rounded-xl bg-[var(--surface2)] px-4 py-2.5 font-black"
+              onClick={() => setSuccessPickOpen(false)}
+            >
+              盤面で見る
+            </button>
+            <button
+              type="button"
+              className="rounded-xl bg-[var(--accent)] px-4 py-2.5 font-black text-[var(--on-accent)]"
+              onClick={() => setPlaceConfirm({ kind: "skip" })}
+            >
+              置かない
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -21840,7 +22004,8 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       {renderCheerCenter(game)}
       {renderSheet(game)}
       {renderSuccessPick(game)}
-      {renderSkipSuccessAsk(game)}
+      {renderPlaceConfirm(game)}
+      {renderPerfPopup()}
       {renderMilled(game)}
       {renderMulliganScreen(game)}
       {renderOrderPrompt(game)}
