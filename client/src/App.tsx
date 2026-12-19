@@ -535,7 +535,8 @@ function renderCardText(text: string): ReactNode {
     .replace(/\[(桃|赤|黄|緑|青|紫|橙)ブレードハート\]/g, (_m, color: string) => `\uE001b${color}\uE002`)
     .replace(/\[ALLブレード\]/g, "\uE001bALL\uE002")
     .replace(/\[ブレード\]/g, BLADE_MARK)
-    .replace(/\[スコア\]/g, "🎵")
+    .replace(/\[スコア\]/g, "\uE001sscore\uE002")
+    .replace(/[【\[]ターン([12])回[】\]]/g, (_m, n: string) => `\uE001sturn${n}\uE002`)
     .replace(/\[ドロー\]/g, "🃏")
     .replace(/\[E\]/g, "⚡");
   const TRIGGER_ICONS: Record<string, string> = {
@@ -554,6 +555,19 @@ function renderCardText(text: string): ReactNode {
     if (part === BLADE_MARK) return <BladeInlineIcon key={i} />;
     if (part.startsWith("\uE001")) {
       const key = part.slice(1, -1);
+      if (key.startsWith("s")) {
+        const name = key.slice(1);
+        const isTurn = name.startsWith("turn");
+        return (
+          <img
+            key={i}
+            src={`./icons/${name}.png`}
+            alt={name === "score" ? "スコア" : `ターン${name.slice(4)}回`}
+            draggable={false}
+            className={`mx-px inline-block w-auto ${isTurn ? "h-[1.5em] align-[-0.4em]" : "h-[1.5em] align-[-0.35em]"}`}
+          />
+        );
+      }
       if (key.startsWith("h")) {
         return (
           <HeartIcon
