@@ -19192,7 +19192,7 @@ function SoloPlay({
           type="button"
           aria-label={`${card.name}の起動能力を使う`}
           title="起動能力を使う"
-          className="absolute left-1/2 z-30 min-h-0 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--cyan)] px-3 py-1 text-2xl font-black leading-none text-white shadow-lg ring-2 ring-white/80"
+          className="absolute left-1/2 z-30 min-h-0 -translate-x-1/2 bg-transparent p-0 drop-shadow-[0_2px_3px_rgba(0,0,0,0.5)]"
           style={{ top }}
           onClick={(e) => {
             e.stopPropagation();
@@ -19212,7 +19212,12 @@ function SoloPlay({
             }
           }}
         >
-          起動
+          <img
+            src="./icons/trigger-kidou.png"
+            alt="起動"
+            draggable={false}
+            className="block h-9 w-auto"
+          />
         </button>
       );
     };
