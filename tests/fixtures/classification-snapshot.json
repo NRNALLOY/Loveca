@@ -610,7 +610,7 @@
     {"card":"PL!N-bp4-026","ability":0,"status":"auto","triggers":["autoEvent"],"stepTypes":["optional","placeLiveFromHand","conditional","liveSetLimitDelta"],"conditionTypes":[],"hash":"88bd9cae66a748c2"},
     {"card":"PL!N-bp4-026","ability":1,"status":"auto","triggers":["autoEvent"],"stepTypes":["gainBlade"],"conditionTypes":[],"hash":"a317d958935d303c"},
     {"card":"PL!N-bp4-027","ability":0,"status":"auto","triggers":["liveStart"],"stepTypes":["score","requiredHeartDelta"],"conditionTypes":[],"hash":"a00e7cc9b9a8d428"},
-    {"card":"PL!N-bp4-028","ability":0,"status":"auto","triggers":["liveStart"],"stepTypes":["conditional","score","conditional","score"],"conditionTypes":["waitingRefCount","waitingRefCount"],"hash":"37cdd611a23142a8"},
+    {"card":"PL!N-bp4-028","ability":0,"status":"auto","triggers":["liveStart"],"stepTypes":["conditional","score","conditional","score"],"conditionTypes":["waitingRefCount","waitingRefCount"],"hash":"1f89ef033a9de972"},
     {"card":"PL!N-bp4-029","ability":0,"status":"auto","triggers":["liveStart"],"stepTypes":["conditional","score","gainBlade"],"conditionTypes":["turnHistory"],"hash":"06fd9b757d7f1e1a"},
     {"card":"PL!N-bp4-030","ability":0,"status":"auto","triggers":["liveSuccess"],"stepTypes":["choice","energyPlace","recover"],"conditionTypes":["successCount"],"hash":"b4dcd112fe8c3a38"},
     {"card":"PL!N-bp4-031","ability":0,"status":"auto","triggers":["liveStart"],"stepTypes":["conditional","draw","handToDeckTop"],"conditionTypes":["allAreasRefCostTotal"],"hash":"6c25893ba2013f49"},
