@@ -17201,7 +17201,9 @@ function SoloCardTile({
             }`
           : sized
             ? "h-full w-full"
-            : "w-full"
+            : landscape
+              ? "aspect-[7/5] w-full"
+              : "w-full"
       } ${
         selected
           ? "border-[var(--accent)] ring-2 ring-[var(--accent)]"
@@ -17333,17 +17335,21 @@ function SoloCardTile({
 function SoloCardPager({
   items,
   label,
+  cols = 3,
 }: {
   items: React.ReactNode[];
   label: string;
+  cols?: 2 | 3;
 }) {
+  const colsClass = cols === 2 ? "grid-cols-2" : "grid-cols-3";
+  const perPage = cols * 2;
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [page, setPage] = useState(0);
   const pages: React.ReactNode[][] = [];
-  for (let i = 0; i < items.length; i += 6) pages.push(items.slice(i, i + 6));
+  for (let i = 0; i < items.length; i += perPage) pages.push(items.slice(i, i + perPage));
   if (pages.length <= 1) {
     return (
-      <div className="mt-2 grid grid-cols-3 gap-2" aria-label={label}>
+      <div className={`mt-2 grid ${colsClass} gap-2`} aria-label={label}>
         {items}
       </div>
     );
@@ -17374,7 +17380,7 @@ function SoloCardPager({
         {pages.map((pageItems, i) => (
           <div
             key={i}
-            className="grid w-full shrink-0 snap-start grid-cols-3 grid-rows-2 gap-2 pr-0.5"
+            className={`grid w-full shrink-0 snap-start ${colsClass} grid-rows-2 gap-2 pr-0.5`}
             aria-label={`${label} ${i + 1}ページ目`}
           >
             {pageItems}
@@ -21155,6 +21161,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
             選んだカードが成功ライブになります（現在{p.success.length}/3枚）。置かないことも選べます。残りは控え室へ行きます。
           </p>
           <SoloCardPager
+            cols={2}
             label="成功ライブに置くカード"
             items={[
               ...p.liveZone
