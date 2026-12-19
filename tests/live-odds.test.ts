@@ -1,6 +1,6 @@
 // ライブ成功率（山札からエールで n 枚めくる確率）の計算を、手計算できる小さな山札で確かめる。
 import { describe, expect, test } from "bun:test";
-import { engine, makeCard, makeGame, play, putLive, putStage } from "./harness";
+import { engine, fixtureCard, makeCard, makeGame, play, putEnergy, putLive, putStage } from "./harness";
 
 function setup(deckHearts: string[], blades: number, need: number[]) {
   const g = makeGame();
@@ -104,5 +104,25 @@ describe("ユーザー報告の盤面（赤1緑1青1のライブ、青1所持、
     const g = setup(bhs, 2, [0, 0, 1, 0, 1, 1, 0]);
     g.players[0].heartBonus = [0, 0, 0, 0, 0, 1, 0];
     expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(93 / 1653, 9);
+  });
+});
+
+describe("ライブ開始時能力を実際に処理して上限を出す", () => {
+  test("若菜四季: エネルギー1支払いでブレード+2 → 下限は据え置き、上限が上がる", () => {
+    const g = makeGame();
+    const p = g.players[0];
+    const shiki = fixtureCard("PL!SP-bp2-019");
+    putStage(g, 0, 1, makeCard({ ...shiki, blade: 1 }));
+    putEnergy(g, 0, 3);
+    putLive(g, 0, makeCard({ kind: "ライブ", hearts: [0, 0, 2, 0, 0, 0, 0] }), { faceUp: false });
+    p.deck = ["赤1", "赤1", "-", "-"].map((bh) => play(makeCard({ bladeHeart: bh })));
+    const o = engine.liveOddsOf(g, 0)!;
+    // 払わない: ブレード1で1枚 → 赤2は不可能 = 0
+    expect(o.low).toBeCloseTo(0, 9);
+    // 払う: ブレード3で3枚 → 赤2枚を両方引く確率 = 2/4
+    expect(o.high).toBeCloseTo(1 / 2, 9);
+    // ゲーム本体は変わっていない
+    expect(g.players[0].energy.every((e) => !e.wait)).toBe(true);
+    expect(g.players[0].liveZone[0]!.faceUp).toBe(false);
   });
 });

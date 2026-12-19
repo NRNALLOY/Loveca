@@ -5215,6 +5215,8 @@ interface LiveOdds {
   decided: boolean;
   blades: number;
   deck: number;
+  /** 自動で処理しきれない能力があり、数字に入っていない可能性がある。 */
+  incomplete?: boolean;
 }
 
 function successChance(
@@ -5282,7 +5284,122 @@ function successChance(
   return Math.max(0, Math.min(1, good / total));
 }
 
+/**
+ * ゲームのコピーの上でライブ公開→【ライブ開始時】能力の処理を実際に行い、
+ * 処理後の盤面で成功率を計算する。本物のゲームには影響しない。
+ * accept=true: 任意コストは払い、選べる枚数は最大にする。false: 払わず最小にする。
+ */
+function simulateLiveStart(
+  g: SoloGame,
+  side: Side,
+  accept: boolean,
+): { chance: number; complete: boolean } | null {
+  let sim: SoloGame;
+  try {
+    sim = structuredClone(g);
+    sim.phase = "performance";
+    sim.actor = side;
+    sim.perfStep = "reveal";
+    sim.activeResolution = null;
+    revealLives(sim, side);
+  } catch {
+    return null;
+  }
+  let complete = true;
+  try {
+    for (let guard = 0; guard < 80; guard += 1) {
+      if (sim.activeResolution) {
+        const prompt = getCurrentPrompt(sim);
+        if (!prompt) {
+          advanceResolution(sim);
+          continue;
+        }
+        const sel: ResolutionSelection = {};
+        switch (prompt.kind) {
+          case "optionalCost":
+            sel.yes = accept && prompt.canPay;
+            break;
+          case "optional":
+            sel.yes = accept;
+            break;
+          case "choice": {
+            const i = prompt.options.findIndex((o) => o.supported);
+            sel.optionIndex = Math.max(0, i);
+            break;
+          }
+          case "selectCards": {
+            const pick = prompt.candidates.filter((c) => c.selectable);
+            const want = accept ? prompt.max : prompt.min;
+            sel.uids = pick.slice(0, Math.min(want, pick.length)).map((c) => c.uid);
+            break;
+          }
+          case "selectMembers": {
+            const want = accept ? prompt.max : prompt.min;
+            sel.uids = prompt.candidates.slice(0, Math.min(want, prompt.candidates.length)).map((c) => c.uid);
+            break;
+          }
+          case "selectHeart":
+            sel.color = prompt.colors[0];
+            break;
+          case "declare":
+            sel.optionIndex = 0;
+            break;
+          case "selectArea":
+            sel.area = prompt.areas[0];
+            break;
+          case "selectEnter":
+            sel.uids = [];
+            complete = false;
+            break;
+          case "choosePlayer":
+            sel.side = side;
+            break;
+          case "selectCount":
+            sel.count = accept ? prompt.max : 0;
+            break;
+          case "manual":
+            complete = false;
+            break;
+          default:
+            complete = false;
+        }
+        advanceResolution(sim, sel);
+      } else {
+        const next = pendingList(sim)[0];
+        if (!next) break;
+        startResolution(sim, next);
+      }
+    }
+    if (sim.activeResolution || pendingList(sim).length > 0) complete = false;
+  } catch {
+    complete = false;
+    sim.activeResolution = null;
+    sim.pendingAbilities = [];
+  }
+  try {
+    return { chance: successChance(sim, side, [], 0, 0), complete };
+  } catch {
+    return null;
+  }
+}
+
+const liveOddsCache = new WeakMap<SoloGame, Map<string, LiveOdds | null>>();
 function liveOddsOf(g0: SoloGame, side: Side): LiveOdds | null {
+  // 同じ盤面での再計算を避ける（盤面が変わるとゲームの実体も作り直される）。
+  const p = g0.players[side];
+  const key = `${side}|${g0.log.length}|${p.deck.length}|${p.hand.length}|${p.liveZone.length}|${p.cheer.length}|${g0.perfStep}|${p.heartBonus.join()}|${p.cheerDelta ?? 0}`;
+  let perGame = liveOddsCache.get(g0);
+  if (!perGame) {
+    perGame = new Map();
+    liveOddsCache.set(g0, perGame);
+  }
+  if (perGame.has(key)) return perGame.get(key) ?? null;
+  const value = computeLiveOdds(g0, side);
+  perGame.set(key, value);
+  return value;
+}
+
+function computeLiveOdds(g0: SoloGame, side: Side): LiveOdds | null {
   // 伏せてセットしたライブカードも、公開後は必要ハートになるので表向きとして計算する。
   const p0 = g0.players[side];
   if (p0.liveZone.length === 0) return null;
@@ -5295,29 +5412,23 @@ function liveOddsOf(g0: SoloGame, side: Side): LiveOdds | null {
   if (g.phase === "performance" && (g.perfStep === "cheer" || g.perfStep === "done")) {
     return { low: checkLives(g, side).success ? 1 : 0, high: checkLives(g, side).success ? 1 : 0, decided: true, blades, deck: p.deck.length };
   }
-  const low = successChance(g, side, [], 0, 0);
-  // 上限: 未処理の【ライブ開始時】能力で増えうるハート・ブレードを最大まで足す。
-  const extraHearts = [0, 0, 0, 0, 0, 0, 0];
-  let extraBlades = 0;
-  const sources: Card[] = [];
-  for (const m of stageMembersOf(p)) sources.push(m.card);
-  for (const slot of p.liveZone) sources.push(slot.card);
-  for (const card of sources) {
-    for (const ab of parsedAbilities(card)) {
-      if (!ab.triggers.includes("liveStart") || ab.optionalCost) continue;
-      for (const step of ab.steps) {
-        if (step.type === "gainBlade") extraBlades += Math.max(0, step.count || 0);
-        else if (step.type === "gainHeart") {
-          step.hearts.forEach((v, i) => {
-            extraHearts[i] = (extraHearts[i] ?? 0) + Math.max(0, v || 0);
-          });
-        }
-      }
+  const plain = successChance(g, side, [], 0, 0);
+  // 【ライブ開始時】能力は、ゲームのコピーの上で実際の処理を走らせて確かめる。
+  // 「任意は払わない／選べるものは最小」と「任意は払う／選べるものは最大」の2通り。
+  const sims = [false, true].map((accept) => simulateLiveStart(g, side, accept));
+  const values = [plain];
+  let incomplete = false;
+  for (const sim of sims) {
+    if (!sim) {
+      incomplete = true;
+      continue;
     }
+    if (!sim.complete) incomplete = true;
+    values.push(sim.chance);
   }
-  const hasExtra = extraBlades > 0 || extraHearts.some((v) => v > 0);
-  const high = hasExtra ? Math.max(low, successChance(g, side, extraHearts, 0, extraBlades)) : low;
-  return { low, high, decided: false, blades, deck: p.deck.length + p.hand.length };
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  return { low, high, decided: false, blades, deck: p.deck.length + p.hand.length, incomplete };
 }
 
 /**
@@ -22489,6 +22600,9 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
               >
                 <span className="text-[11px] font-black text-[var(--dim)]">ライブ成功率</span>
                 <span className="font-display text-[26px] leading-none text-[var(--gold)]">{text}</span>
+                {odds.incomplete && !odds.decided && (
+                  <span className="text-[11px] font-black text-[var(--dim)]" title="自動で処理しきれない能力があり、その効果は数字に入っていません">※一部未反映</span>
+                )}
               </span>
             );
           })()}
