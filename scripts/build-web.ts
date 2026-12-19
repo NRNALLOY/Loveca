@@ -30,6 +30,20 @@ if (!result.success) {
 // カードデータ（public/）をそのまま配置する。
 const publicDir = join(root, "public");
 if (existsSync(publicDir)) cpSync(publicDir, dist, { recursive: true });
+// ホーム画面に追加したときのアイコン等の指定。Bun のビルドが「部品」と誤解して
+// 探しに行かないよう、ビルド後の index.html に書き足す。
+const homeScreenTags = `    <!-- ホーム画面に追加したときのアイコン・名前・全画面表示の設定 -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="ラブカ" />
+    <meta name="theme-color" content="#fff0f5" />
+`;
+const indexPath = join(dist, "index.html");
+const indexHtml = await Bun.file(indexPath).text();
+if (!indexHtml.includes("<title>")) throw new Error("index.html に <title> が見つかりません");
+writeFileSync(indexPath, indexHtml.replace("<title>", homeScreenTags.trimStart() + "<title>"));
 // GitHub Pages がファイル名を勝手に加工しないようにする印。
 writeFileSync(join(dist, ".nojekyll"), "");
 
