@@ -4769,6 +4769,30 @@ function memberCostOf(g: SoloGame, side: Side, member: StageMember, area: number
   return Math.max(0, cost);
 }
 
+/**
+ * 効果で変わった分のステータス（元のカードの値との差）。
+ * ハート・ブレードは枚数の差、コストは合計の差。変化がなければ全て 0。
+ */
+function statDeltaOf(
+  g: SoloGame,
+  side: Side,
+  member: StageMember,
+  area: number,
+): { hearts: number[]; all: number; blade: number; cost: number } {
+  const now = memberHeartsBladeOf(g, side, member, area);
+  const baseHearts = member.heartOverride ?? member.card.hearts;
+  const hearts = [0, 1, 2, 3, 4, 5, 6].map(
+    (i) => (now.hearts[i] ?? 0) - (baseHearts[i] ?? 0),
+  );
+  const cost = memberCostOf(g, side, member, area) - (member.card.cost ?? 0);
+  return {
+    hearts,
+    all: now.all,
+    blade: now.blade - (member.card.blade ?? 0),
+    cost,
+  };
+}
+
 /** Effective cost of a hand card before play-cost reductions. */
 function handCostOf(g: SoloGame, side: Side, uid: number, card: Card): number {
   let cost = card.cost ?? 0;
@@ -14004,6 +14028,10 @@ function autoPendingItems(g: SoloGame): PendingAbility[] {
   });
 }
 
+function abilityLabelOf(item: PendingAbility): string {
+  return `「${item.sourceCard.name}」【${TRIGGER_LABELS[item.trigger]}】`;
+}
+
 function startResolution(g: SoloGame, pending: PendingAbility) {
   const definition =
     pending.abilityIndex < 0 && pending.context.grantedSteps
@@ -16560,14 +16588,22 @@ function SoloCardTile({
       {faceDown ? (
         <span
           aria-hidden="true"
-          className={`block w-full bg-[var(--surface2)] shadow-[inset_0_0_0_3px_rgba(0,0,0,0.10)] ${
-            fill || rotated
+          className={`block w-full overflow-hidden bg-[var(--surface2)] ${
+            fill || sized
               ? "h-full"
               : landscape
                 ? "aspect-[7/5]"
                 : "aspect-[5/7]"
           }`}
-        />
+        >
+          {/* カードの裏面は全て同じ画像に統一する */}
+          <img
+            src="./cardback.png"
+            alt=""
+            draggable={false}
+            className={`h-full w-full object-cover ${landscape && !fill ? "rotate-90 scale-[1.4]" : ""}`}
+          />
+        </span>
       ) : landscape && !rotated ? (
         <CardImage
           size="small"
@@ -17051,34 +17087,84 @@ function SoloPlay({
     }
   }, [game]);
 
-  // ターン開始のカットイン。メインフェイズに入った（ターンが始まった）ときに
-  // 一度だけ出す。再読み込み・戻る・AIシミュレーションでは出さない。
-  const [cutIn, setCutIn] = useState<{ key: string; turn: number; label: string } | null>(null);
+  // カットイン（画面を横切る帯）。ターン開始・ライブフェイズ開始・能力発動の3種類。
+  // 再読み込み・戻る・AIシミュレーションでは出さない。
+  const [cutIn, setCutIn] = useState<{
+    key: string;
+    top: string;
+    label: string;
+    tone: "turn" | "live" | "ability";
+  } | null>(null);
+  const cutInTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const showCutIn = useCallback(
+    (cut: { top: string; label: string; tone: "turn" | "live" | "ability" }, ms: number) => {
+      setCutIn({ ...cut, key: `${cut.tone}-${Date.now()}` });
+      clearTimeout(cutInTimerRef.current);
+      cutInTimerRef.current = setTimeout(() => setCutIn(null), ms);
+    },
+    [],
+  );
+  // 「戻る」直後の状態変化ではカットインを出さない。
+  const cutInSuppressRef = useRef(false);
   const turnSeq = (g: SoloGame) => g.turn * 2 + (g.actor === g.first ? 0 : 1);
   // これより新しいターンになったときだけ出す（戻る操作では出ない）。
   const cutInMaxSeqRef = useRef(
     game && game.phase !== "mulligan" ? turnSeq(game) : -1,
   );
-  const cutInTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const liveCutKeyRef = useRef<string>(
+    game?.phase === "liveSet" ? `${game.turn}-${game.actor}` : "",
+  );
   useEffect(() => {
     // 新しい対戦（マリガン中・対戦なし）に入ったら数え直す。
     if (!game || game.phase === "mulligan") {
       cutInMaxSeqRef.current = -1;
+      liveCutKeyRef.current = "";
       return;
     }
+    const suppressed = cutInSuppressRef.current;
+    cutInSuppressRef.current = false;
+    if (game.phase === "liveSet") {
+      const key = `${game.turn}-${game.actor}`;
+      if (liveCutKeyRef.current === key) return;
+      liveCutKeyRef.current = key;
+      if (suppressed || soloModeOf(game) === "sim") return;
+      showCutIn(
+        { top: `TURN ${game.turn}`, label: `${sideLabel(game, game.actor)}のライブフェイズ`, tone: "live" },
+        1400,
+      );
+      return;
+    }
+    liveCutKeyRef.current = "";
     if (game.phase !== "normal") return;
     const seq = turnSeq(game);
     if (seq <= cutInMaxSeqRef.current) return;
     cutInMaxSeqRef.current = seq;
-    if (soloModeOf(game) === "sim") return;
-    setCutIn({
-      key: `${seq}-${Date.now()}`,
-      turn: game.turn,
-      label: `${sideLabel(game, game.actor)}のターン`,
-    });
-    clearTimeout(cutInTimerRef.current);
-    cutInTimerRef.current = setTimeout(() => setCutIn(null), 1600);
-  }, [game]);
+    if (suppressed || soloModeOf(game) === "sim") return;
+    showCutIn(
+      { top: `TURN ${game.turn}`, label: `${sideLabel(game, game.actor)}のターン`, tone: "turn" },
+      1600,
+    );
+  }, [game, showCutIn]);
+  // 能力を発動する前に「能力発動」のカットインを出し、その後で処理を始める
+  // （ポップアップはカットインのあとに開く）。人が操作する能力だけが対象。
+  const abilityBusyRef = useRef(false);
+  const beginAbility = useCallback(
+    (label: string, run: () => void) => {
+      if (abilityBusyRef.current) return;
+      const g = gameRef.current;
+      if (!g || soloModeOf(g) === "sim") {
+        run();
+        return;
+      }
+      abilityBusyRef.current = true;
+      showCutIn({ top: "能力発動", label, tone: "ability" }, 1000);
+      window.setTimeout(() => {
+        abilityBusyRef.current = false;
+        run();
+      }, 1000);
+    },
+    [showCutIn],
+  );
   const phaseKey = game
     ? `${game.turn}-${game.phase}-${game.actor}-${game.perfStep}`
     : "";
@@ -17171,6 +17257,7 @@ function SoloPlay({
   }, [playSelection]);
 
   const stageUidsRef = useRef<Set<number> | null>(null);
+  const drawSuppressRef = useRef(false);
   const apply = useCallback((fn: (g: SoloGame) => void, silent = false): boolean => {
     const current = gameRef.current;
     if (!current) return false;
@@ -17201,6 +17288,8 @@ function SoloPlay({
     void trimSoloHistory(historyRef.current.length);
     setHistory(historyRef.current);
     stageUidsRef.current = null; // 戻る操作では登場の演出を出さない
+    cutInSuppressRef.current = true; // 戻る操作ではカットインを出さない
+    drawSuppressRef.current = true; // 戻る操作ではドローの演出を出さない
     gameRef.current = prev;
     setGame(prev);
     setNotice("");
@@ -17233,6 +17322,55 @@ function SoloPlay({
     enterFxTimerRef.current = setTimeout(() => setEnterFx(new Set()), 1300);
   }, [game]);
 
+  // ドロー: 手札に増えたカードを、山札の位置から飛んでくるように見せる。
+  const handUidsRef = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    if (!game) {
+      handUidsRef.current = null;
+      return;
+    }
+    const current = new Set<number>();
+    for (const side of [0, 1] as Side[]) {
+      for (const c of game.players[side].hand) current.add(c.uid);
+    }
+    const prev = handUidsRef.current;
+    handUidsRef.current = current;
+    if (!prev || game.phase === "mulligan" || soloModeOf(game) === "sim") return;
+    if (drawSuppressRef.current) {
+      drawSuppressRef.current = false; // 戻る直後
+      return;
+    }
+    const drawn = [...current].filter((uid) => !prev.has(uid));
+    if (drawn.length === 0) return;
+    const frame = requestAnimationFrame(() => {
+      drawn.slice(0, 8).forEach((uid, i) => {
+        const el = document.querySelector<HTMLElement>(`[data-hand-uid="${uid}"]`);
+        if (!el) return;
+        const side = game.players[0].hand.some((c) => c.uid === uid) ? 0 : 1;
+        const anchor = document.querySelector<HTMLElement>(`[data-deck-anchor="${side}"]`);
+        const box = el.getBoundingClientRect();
+        const from = anchor?.getBoundingClientRect();
+        const dx = from ? from.left + from.width / 2 - (box.left + box.width / 2) : 0;
+        const dy = from ? from.top + from.height / 2 - (box.top + box.height / 2) : -120;
+        el.style.setProperty("--dx", `${dx}px`);
+        el.style.setProperty("--dy", `${dy}px`);
+        el.style.setProperty("--dl", `${i * 130}ms`);
+        el.classList.add("draw-in");
+        const back = document.createElement("img");
+        back.src = "./cardback.png";
+        back.alt = "";
+        back.className = "draw-back absolute inset-0 z-40 h-full w-full rounded-md object-cover";
+        back.style.setProperty("--dl", `${i * 130}ms`);
+        el.appendChild(back);
+        window.setTimeout(() => {
+          el.classList.remove("draw-in");
+          back.remove();
+        }, 800 + i * 130);
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [game]);
+
   // 【登場】の能力は自動で始める。同時に2件以上あるときは発動順を選ぶ。
   const [orderKey, setOrderKey] = useState("");
   const [orderDismissed, setOrderDismissed] = useState("");
@@ -17255,13 +17393,17 @@ function SoloPlay({
         // 失敗しても同じ能力で繰り返さない。
         if (autoTriedRef.current === only.id) return;
         autoTriedRef.current = only.id;
-        apply((x) => startResolution(x, only), true);
+        beginAbility(abilityLabelOf(only), () => {
+          const latest = gameRef.current;
+          if (!latest || !pendingList(latest).some((p) => p.id === only.id)) return;
+          apply((x) => startResolution(x, only), true);
+        });
       } else {
         setOrderKey(key);
       }
-    }, 650);
+    }, 350);
     return () => clearTimeout(timer);
-  }, [game, apply]);
+  }, [game, apply, beginAbility]);
 
   // AIの自動アクションは、実行で増えたログ行をそのまま「行動の記録」
   // として残し、相手が何をしたかを行動単位で確認できるようにする。
@@ -17636,7 +17778,9 @@ function SoloPlay({
                 type="button"
                 aria-label={`${label}を解決する`}
                 className={`${chipClass} bg-[var(--accent)] text-[var(--on-accent)]`}
-                onClick={() => apply((x) => startResolution(x, item))}
+                onClick={() =>
+                  beginAbility(label, () => apply((x) => startResolution(x, item)))
+                }
               >
                 ✨{label}
               </button>
@@ -17694,7 +17838,7 @@ function SoloPlay({
     let body: React.ReactNode = null;
     if (!prompt) {
       body = (
-        <div className="sticky bottom-0 mt-3 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+        <div className="sticky bottom-0 mt-3 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
           {confirmButton("解決を進める", {})}
         </div>
       );
@@ -17705,7 +17849,7 @@ function SoloPlay({
             任意コストを払って発動しますか？
             {!prompt.canPay && prompt.reason ? `（${prompt.reason}）` : ""}
           </p>
-          <div className="sticky bottom-0 mt-2 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {confirmButton("コストを払って発動", { yes: true }, !prompt.canPay)}
             <button
               type="button"
@@ -17810,7 +17954,7 @@ function SoloPlay({
       body = (
         <div className="mt-3">
           <p className="text-sm font-black">{prompt.title}</p>
-          <div className="sticky bottom-0 mt-2 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {confirmButton("自分を選ぶ", { side: resolution.side })}
             {confirmButton("相手を選ぶ", { side: otherSide(resolution.side) })}
           </div>
@@ -17838,7 +17982,7 @@ function SoloPlay({
           <p className="text-sm font-black">
             {prompt.title}（0〜{prompt.max}枚）
           </p>
-          <div className="sticky bottom-0 mt-2 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {Array.from({ length: prompt.max + 1 }, (_, n) => (
               <span key={n}>{confirmButton(`${n}枚`, { count: n })}</span>
             ))}
@@ -17849,7 +17993,7 @@ function SoloPlay({
       body = (
         <div className="mt-3">
           <p className="text-sm font-bold">{abilityTextLabel(prompt.label)}</p>
-          <div className="sticky bottom-0 mt-2 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {confirmButton("行う", { yes: true })}
             <button
               type="button"
@@ -17867,7 +18011,7 @@ function SoloPlay({
           <p className="rounded-lg bg-[var(--surface2)] px-3 py-2 text-sm font-bold text-[var(--bad)]">
             {prompt.reason}。手動補助で処理してください。
           </p>
-          <div className="sticky bottom-0 mt-2 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             <button
               type="button"
               className="rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-black"
@@ -18003,7 +18147,7 @@ function SoloPlay({
               );
             })}
           />
-          <div className="sticky bottom-0 mt-3 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-3 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {confirmButton(
               `${resolutionSelection.length}枚で確定`,
               { uids: resolutionSelection },
@@ -18032,7 +18176,7 @@ function SoloPlay({
       body = (
         <div className="mt-3">
           <p className="text-sm font-black">ハートの色を選んでください</p>
-          <div className="sticky bottom-0 mt-2 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {prompt.colors.map((color) => (
               <button
                 key={color}
@@ -18074,7 +18218,7 @@ function SoloPlay({
               />
             ))}
           />
-          <div className="sticky bottom-0 mt-3 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-3 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
             {resolutionSelection.length === 1 && (
               <button
                 type="button"
@@ -18259,6 +18403,26 @@ function SoloPlay({
                 </span>
               )}
             </p>
+            {prompt?.kind !== "selectEnter" && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="盤面を確認する（あとでこの能力の処理に戻れます）"
+                  className="min-h-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black"
+                  onClick={() => setResolutionHidden(true)}
+                >
+                  盤面
+                </button>
+                <button
+                  type="button"
+                  aria-label="控え室を確認する（閉じるとこの能力の処理に戻ります）"
+                  className="min-h-0 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black"
+                  onClick={() => setListZone({ side: resolution.side, zone: "waiting" })}
+                >
+                  控え室
+                </button>
+              </div>
+            )}
             {prompt?.kind === "selectEnter" && (
               <button
                 type="button"
@@ -18748,7 +18912,9 @@ function SoloPlay({
                   autoResolvePending(x, side),
                 );
               } else if (auto) {
-                apply((x) => startResolution(x, pendingItem));
+                beginAbility(abilityLabelOf(pendingItem), () =>
+                  apply((x) => startResolution(x, pendingItem)),
+                );
               } else {
                 setEffectMode(true);
                 setAssistSide(side);
@@ -18773,24 +18939,35 @@ function SoloPlay({
       );
       const first = legal[0];
       if (!first) return null;
+      // 起動できるときは、カードの下側に「起動」ボタンを出す。
+      const stageMember = zone === "stage" ? p.stage.find((m) => m?.uid === uid) : null;
+      const bottom =
+        zone === "stage"
+          ? stageMember?.wait
+            ? "calc((100cqh - min(70cqw, 98cqh)) / 2 + 4px)"
+            : "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 4px)"
+          : "4px";
       return (
         <button
           type="button"
           aria-label={`${card.name}の起動能力を使う`}
           title="起動能力を使う"
-          className="absolute right-0 top-1 z-30 flex h-6 w-6 min-h-0 items-center justify-center rounded-full bg-[var(--cyan)] text-[11px] font-black text-white shadow ring-2 ring-white/70"
+          className="absolute left-1/2 z-30 min-h-0 -translate-x-1/2 whitespace-nowrap rounded-full bg-[var(--cyan)] px-3 py-1 text-xs font-black leading-none text-white shadow-lg ring-2 ring-white/80"
+          style={{ bottom }}
           onClick={(e) => {
             e.stopPropagation();
             if (legal.length === 1) {
-              apply((x) =>
-                startActivatedAbility(x, side, uid, card, zone, first.index),
+              beginAbility(`「${card.name}」【起動】`, () =>
+                apply((x) =>
+                  startActivatedAbility(x, side, uid, card, zone, first.index),
+                ),
               );
             } else {
               setSheet({ side, zone, uid });
             }
           }}
         >
-          ▶
+          起動
         </button>
       );
     };
@@ -18957,14 +19134,18 @@ function SoloPlay({
 
     // 相手の手札の裏面は出さない（枚数はサマリーで分かる）。
     // 相手の手札は裏向きに表示する。
-    // 手札は8枚分を枠とし、9枚目以降は横スライドで確認する。
-    // 枚数が変わっても行の高さ・カードの大きさは変えない。
+    // 手札は何枚でも1画面に全部収める。枠に入りきらないときは、
+    // カードを少しずつ重ねる（カードの大きさは変えない）。
     const handRow = hideHand ? null : (
       <div
-        className="flex min-h-0 gap-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [touch-action:pan-x_pan-y] [&::-webkit-scrollbar]:hidden"
+        className={`flex min-h-0 overflow-hidden [container-type:inline-size] ${
+          mine
+            ? "[--hw:min(calc((150cqw-42px)/8),9rem)] lg:[--hw:min(calc((150cqw-42px)/8),15rem)]"
+            : "[--hw:min(calc((100cqw-28px)/8),6rem)] lg:[--hw:min(calc((100cqw-28px)/8),10rem)]"
+        }`}
         aria-label={`${SIDE_NAMES[side]}の手札${p.hand.length}枚`}
       >
-        {p.hand.map((c) => {
+        {p.hand.map((c, handIndex) => {
           const isPlaying =
             playSelection?.side === side && playSelection.uid === c.uid;
           const canSelectPlay =
@@ -18972,12 +19153,17 @@ function SoloPlay({
           return (
             <div
               key={c.uid}
-              className={
-                mine
-                  ? // 自分の手札は従来の1.5倍幅（行の厚さも盤面側で1.5倍）。
-                    "relative h-full w-[calc((150%-42px)/8)] max-w-36 shrink-0 [container-type:size] lg:max-w-60"
-                  : "relative h-full w-[calc((100%-28px)/8)] max-w-24 shrink-0 [container-type:size] lg:max-w-40"
-              }
+              data-hand-uid={c.uid}
+              style={{
+                width: "var(--hw)",
+                marginLeft:
+                  handIndex === 0
+                    ? 0
+                    : `min(6px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
+              }}
+              className={`relative h-full shrink-0 [container-type:size] hover:z-20 ${
+                isPlaying || (selecting && selected.has(c.uid)) ? "z-20" : ""
+              }`}
             >
               {/* 手札はカード画像のみ。テキスト・数値の重ね表示はしない。 */}
               <SoloCardTile
@@ -19199,6 +19385,74 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   />
                   </span>
                   {!boardPrompt && effectIcon(m.uid, m.card, "stage")}
+                  {(() => {
+                    // 効果で変わったハート・ブレード・コストをカード上に表示する。
+                    const d = statDeltaOf(g, side, m, area);
+                    const chips: Array<{ key: string; text: string; tone: "up" | "down" }> = [];
+                    const icons = (emoji: string, n: number) =>
+                      n > 4 ? `${emoji}×${n}` : emoji.repeat(n);
+                    d.hearts.forEach((n, i) => {
+                      if (n !== 0) {
+                        chips.push({
+                          key: `h${i}`,
+                          text: `${n < 0 ? "−" : ""}${icons(HEART_EMOJI[i] ?? "❤️", Math.abs(n))}`,
+                          tone: n > 0 ? "up" : "down",
+                        });
+                      }
+                    });
+                    if (d.all !== 0) {
+                      chips.push({
+                        key: "all",
+                        text: `${d.all < 0 ? "−" : ""}${icons("🌈", Math.abs(d.all))}`,
+                        tone: d.all > 0 ? "up" : "down",
+                      });
+                    }
+                    if (d.blade !== 0) {
+                      chips.push({
+                        key: "blade",
+                        text: `${d.blade < 0 ? "−" : ""}${icons("🗡️", Math.abs(d.blade))}`,
+                        tone: d.blade > 0 ? "up" : "down",
+                      });
+                    }
+                    if (d.cost !== 0) {
+                      chips.push({
+                        key: "cost",
+                        text: `コスト${d.cost > 0 ? "+" : "−"}${Math.abs(d.cost)}`,
+                        tone: d.cost < 0 ? "up" : "down",
+                      });
+                    }
+                    if (chips.length === 0) return null;
+                    return (
+                      <span
+                        aria-label={`効果で変化: ${chips.map((c) => c.text).join("、")}`}
+                        className="pointer-events-none absolute z-20 flex max-w-[60%] flex-col items-start gap-0.5"
+                        style={
+                          m.wait
+                            ? {
+                                left: "calc(50% - min(49cqw, 68.6cqh) + 2px)",
+                                top: "calc((100cqh - min(70cqw, 98cqh)) / 2 + 2px)",
+                              }
+                            : {
+                                left: "calc(50% - min(35cqw, 49cqh) + 2px)",
+                                top: "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 2px)",
+                              }
+                        }
+                      >
+                        {chips.map((c) => (
+                          <span
+                            key={c.key}
+                            className={`whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-black leading-tight shadow ring-1 ring-black/30 ${
+                              c.tone === "up"
+                                ? "bg-white text-black"
+                                : "bg-[var(--bad)] text-white"
+                            }`}
+                          >
+                            {c.text}
+                          </span>
+                        ))}
+                      </span>
+                    );
+                  })()}
                   {((m.underEnergy?.length ?? 0) > 0 ||
                     (m.underCards?.length ?? 0) > 0) && (
                     <span
@@ -19448,7 +19702,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           <span className="text-[var(--dim)]">手札 </span>
           <strong>{p.hand.length}</strong>
         </span>
-        <span className="truncate text-center whitespace-nowrap">
+        <span className="truncate text-center whitespace-nowrap" data-deck-anchor={side}>
           <span className="text-[var(--dim)]">山札 </span>
           <strong>{p.deck.length}</strong>
         </span>
@@ -19786,7 +20040,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   type="button"
                   aria-label={`「${item.sourceCard.name}」の【${TRIGGER_LABELS[item.trigger]}】を先に解決する`}
                   className="block w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-left"
-                  onClick={() => apply((x) => startResolution(x, item))}
+                  onClick={() =>
+                    beginAbility(abilityLabelOf(item), () =>
+                      apply((x) => startResolution(x, item)),
+                    )
+                  }
                 >
                   <span className="block text-sm font-black">
                     「{item.sourceCard.name}」
@@ -20088,17 +20346,20 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                             type="button"
                             className="rounded-full bg-[var(--cyan)] px-3 py-1.5 text-xs font-black text-white"
                             onClick={() => {
-                              apply((x) =>
-                                startActivatedAbility(
-                                  x,
-                                  sheet.side,
-                                  sheet.uid,
-                                  card,
-                                  sheetActivatedZone,
-                                  ability.index,
+                              const target = sheet;
+                              setSheet(null);
+                              beginAbility(`「${card.name}」【起動】`, () =>
+                                apply((x) =>
+                                  startActivatedAbility(
+                                    x,
+                                    target.side,
+                                    target.uid,
+                                    card,
+                                    sheetActivatedZone,
+                                    ability.index,
+                                  ),
                                 ),
                               );
-                              setSheet(null);
                             }}
                           >
                             この起動能力を使う
@@ -20798,7 +21059,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
               </div>
             ))}
           </div>
-          <div className="sticky bottom-0 mt-3 flex gap-2 bg-[var(--surface)] py-2">
+          <div className="sticky bottom-0 mt-3 flex justify-end gap-2 bg-[var(--surface)] py-2">
             <button
               type="button"
               className="flex-1 rounded-xl bg-[var(--accent)] px-3 py-2.5 font-black text-[var(--on-accent)]"
@@ -21426,9 +21687,17 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           aria-live="polite"
           className="pointer-events-none fixed inset-0 z-[60] flex items-center overflow-hidden"
         >
-          <div className="turn-cutin-band w-full bg-[var(--accent)] px-6 py-5 text-center text-[var(--on-accent)] shadow-2xl">
-            <p className="text-xs font-black tracking-[0.3em] opacity-80">TURN {cutIn.turn}</p>
-            <p className="mt-1 text-2xl font-black">{cutIn.label}</p>
+          <div
+            className={`turn-cutin-band w-full px-6 py-5 text-center shadow-2xl ${
+              cutIn.tone === "ability"
+                ? "bg-[var(--cyan)] text-white"
+                : cutIn.tone === "live"
+                  ? "bg-[var(--gold)] text-black"
+                  : "bg-[var(--accent)] text-[var(--on-accent)]"
+            }`}
+          >
+            <p className="text-xs font-black tracking-[0.3em] opacity-80">{cutIn.top}</p>
+            <p className="mt-1 break-words text-2xl font-black">{cutIn.label}</p>
           </div>
         </div>
       )}
