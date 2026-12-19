@@ -20579,10 +20579,12 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
     const stageWrap = mine ? (
       <div className="flex min-h-0 flex-col gap-1 lg:flex-row lg:gap-1.5">
         {stageRow}
-        <div className="flex h-[68px] shrink-0 gap-2 lg:contents">
-          {successColumn}
-          {pileColumn}
-        </div>
+        {wideScreen && (
+          <>
+            {successColumn}
+            {pileColumn}
+          </>
+        )}
       </div>
     ) : (
       <div className="flex min-h-0 gap-1.5">
@@ -20608,13 +20610,19 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                 ? "24px minmax(0, 1fr) minmax(54px, 22%)"
                 : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
             : mine
-              ? "30px minmax(44px, 14%) minmax(0, 1fr) minmax(30px, auto) minmax(92px, 22%)"
+              ? "30px 60px minmax(40px, 11%) minmax(0, 1fr) minmax(30px, auto) minmax(84px, 20%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(46px, 19%)"
                 : "24px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)",
         }}
       >
         {summary}
+        {mine && !wideScreen && (
+          <div className="flex min-h-0 gap-2">
+            {successColumn}
+            {pileColumn}
+          </div>
+        )}
         {!mine && !hideHand && handRow}
         {mine && setRow}
         {stageWrap}
@@ -21358,11 +21366,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
               )}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-[var(--dim)]">
-                {isEnergy
-                  ? `${SIDE_NAMES[sheet.side]} ・ 種類は不問`
-                  : `${SIDE_NAMES[sheet.side]} ・ ${card.kind} ・ ${card.cardNumber}`}
-              </p>
+              {!isEnergy && (
+                <p className="text-xs font-bold text-[var(--dim)]">
+                  {`${SIDE_NAMES[sheet.side]} ・ ${card.kind} ・ ${card.cardNumber}`}
+                </p>
+              )}
               {!isEnergy && (sheet.zone !== "hand" || g.phase === "mulligan") && card.text && (
                 <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">
                   {renderCardText(card.text)}
@@ -21593,11 +21601,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
             </div>
           )}
 
-          {!effectMode && (
-            <p className="mt-4 rounded-lg bg-[var(--surface2)] px-3 py-2 text-xs leading-relaxed text-[var(--dim)]">
-              カード効果でこのカードを動かす場合は、盤面上部の「効果処理」をONにしてから操作してください。ルール上の基本行動でできない動きは、ここには表示されません。
-            </p>
-          )}
           {effectMode && (
             <>
           <p className="mt-4 text-sm font-black">効果処理（カードテキストの処理用）</p>
