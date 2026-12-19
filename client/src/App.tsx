@@ -5229,7 +5229,9 @@ function successChance(
   const required = requiredHeartsOf(g, side);
   const baseHearts = owned.hearts.map((n, i) => n + (extraHearts[i] ?? 0));
   const baseAll = owned.all + extraAll;
-  const n = Math.min(p.deck.length, bladeTotalOf(g, side) + extraBlades);
+  // 手札の中身は知らないものとして、山札＋手札を母数にする。
+  const population = [...p.deck, ...p.hand];
+  const n = Math.min(population.length, bladeTotalOf(g, side) + extraBlades);
   const reqColors = [1, 2, 3, 4, 5, 6].map((i) => required[i] ?? 0);
   const reqTotal = required.reduce((a, b) => a + b, 0);
   const allCap = reqColors.reduce((a, b) => a + b, 0);
@@ -5251,7 +5253,7 @@ function successChance(
   type St = { hs: number[]; tot: number; all: number; ways: number };
   let layers: Array<Map<string, St>> = Array.from({ length: n + 1 }, () => new Map());
   layers[0]!.set(keyOf(h0, t0, a0), { hs: h0, tot: t0, all: a0, ways: 1 });
-  for (const c of p.deck) {
+  for (const c of population) {
     const bh = cheerBladeHeartOf(p, c.card, c.uid);
     const convert = p.bladeHeartColorConvert;
     const add = [0, 0, 0, 0, 0, 0, 0];
@@ -5275,14 +5277,19 @@ function successChance(
   let good = 0;
   for (const st of layers[n]!.values()) if (ok(st.hs, st.tot, st.all)) good += st.ways;
   let total = 1;
-  const D = p.deck.length;
+  const D = population.length;
   for (let i = 0; i < n; i += 1) total = (total * (D - i)) / (i + 1);
   return Math.max(0, Math.min(1, good / total));
 }
 
-function liveOddsOf(g: SoloGame, side: Side): LiveOdds | null {
+function liveOddsOf(g0: SoloGame, side: Side): LiveOdds | null {
+  // 伏せてセットしたライブカードも、公開後は必要ハートになるので表向きとして計算する。
+  const p0 = g0.players[side];
+  if (p0.liveZone.length === 0) return null;
+  const players = [...g0.players] as typeof g0.players;
+  players[side] = { ...p0, liveZone: p0.liveZone.map((slot) => ({ ...slot, faceUp: true })) };
+  const g: SoloGame = { ...g0, players };
   const p = g.players[side];
-  if (p.liveZone.length === 0) return null;
   if (p.perfResult === "success" || p.perfResult === "fail" || p.perfResult === "none") return null;
   const blades = bladeTotalOf(g, side);
   if (g.phase === "performance" && (g.perfStep === "cheer" || g.perfStep === "done")) {
@@ -5310,7 +5317,7 @@ function liveOddsOf(g: SoloGame, side: Side): LiveOdds | null {
   }
   const hasExtra = extraBlades > 0 || extraHearts.some((v) => v > 0);
   const high = hasExtra ? Math.max(low, successChance(g, side, extraHearts, 0, extraBlades)) : low;
-  return { low, high, decided: false, blades, deck: p.deck.length };
+  return { low, high, decided: false, blades, deck: p.deck.length + p.hand.length };
 }
 
 /**

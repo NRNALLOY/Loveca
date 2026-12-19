@@ -28,6 +28,20 @@ describe("ライブ成功率", () => {
     const g = setup(["-", "-"], 1, [0, 0, 0, 0, 0, 0, 0]);
     expect(engine.liveOddsOf(g, 0)!.low).toBe(1);
   });
+  test("伏せてセットしたライブカードも必要ハートとして数える", () => {
+    const g = makeGame();
+    const p = g.players[0];
+    putStage(g, 0, 1, makeCard({ blade: 2 }));
+    putLive(g, 0, makeCard({ kind: "ライブ", hearts: [0, 0, 2, 0, 0, 0, 0] }), { faceUp: false });
+    p.deck = ["赤1", "赤1", "-", "-"].map((bh) => play(makeCard({ bladeHeart: bh })));
+    expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(1 / 6, 6);
+  });
+  test("手札は未知として山札と一緒に母数に入れる", () => {
+    const g = setup(["赤1", "-"], 1, [0, 0, 1, 0, 0, 0, 0]);
+    g.players[0].hand = [play(makeCard({ bladeHeart: "赤1" })), play(makeCard({ bladeHeart: "-" }))];
+    // 母数4枚のうち赤1は2枚、1枚めくる → 1/2
+    expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(1 / 2, 6);
+  });
   test("ライブカードが無ければ表示しない", () => {
     const g = makeGame();
     expect(engine.liveOddsOf(g, 0)).toBeNull();
