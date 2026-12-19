@@ -23,6 +23,12 @@ import {
   saveSoloSnapshot,
   trimSoloHistory,
 } from "./local/soloHistory";
+import {
+  deleteSimRecord,
+  loadSimRecords,
+  saveSimRecord,
+  type SimRecord,
+} from "./local/simRecords";
 import { api, type ApiResponse } from "./api";
 import {
   abilityTextLabel,
@@ -4064,12 +4070,11 @@ interface TurnHistoryEvent {
 /**
  * 一人回しタブのモード（3つ）。
  * - solo: 1人回し。自分のデッキだけを回す練習（相手は行動しないダミー）。
- * - versus: 対戦用。先攻・後攻の両側をユーザーが手動で操作する。
- * - sim: AIシミュレーション。AI同士が自動で最後まで対戦し、ログが残る。
- * "ai"（旧AI対戦）は選択肢から外した。旧セーブデータの読み込み互換のため
- * 型とAI操作の判定だけ残し、新規には選べない。
+ * - ai: AIと対戦。自分の側は手動、相手の側はAIが自動で操作する。
+ * - sim: AIシミュレーション。AI同士が自動で最後まで対戦し、結果とログを記録する。
+ * 旧「対戦用（両側を手動で操作）」は廃止した。
  */
-type SoloMode = "solo" | "ai" | "versus" | "sim";
+type SoloMode = "solo" | "ai" | "sim";
 interface SoloConfig {
   myDeckId: number;
   oppDeckId: number;
@@ -17267,6 +17272,173 @@ function SoloCardPager({
   );
 }
 
+/** AIシミュレーションの対戦記録（一覧・組み合わせごとの勝率・ログ全文・削除）。 */
+function SimRecordsView({ onBack }: { onBack: () => void }) {
+  const [records, setRecords] = useState<SimRecord[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadSimRecords().then((rows) => {
+      if (alive) setRecords(rows);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const when = (iso: string) =>
+    new Date(iso).toLocaleString("ja-JP", {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const resultText = (r: SimRecord["result"]) =>
+    r === "win" ? "勝ち" : r === "lose" ? "負け" : "引き分け";
+  const resultColor = (r: SimRecord["result"]) =>
+    r === "win" ? "text-[var(--good)]" : r === "lose" ? "text-[var(--bad)]" : "text-[var(--dim)]";
+  const opened = records?.find((r) => r.id === openId) ?? null;
+
+  if (opened) {
+    return (
+      <div className="min-w-0">
+        <button
+          type="button"
+          onClick={() => setOpenId(null)}
+          className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
+        >
+          ← 一覧へ戻る
+        </button>
+        <h2 className="mt-3 text-lg font-black">
+          <span className={resultColor(opened.result)}>{resultText(opened.result)}</span>
+          <span className="ml-2 text-sm font-bold text-[var(--dim)]">{when(opened.at)}</span>
+        </h2>
+        <p className="mt-1 text-sm">
+          自分「{opened.myDeck}」 vs 仮想敵「{opened.oppDeck}」
+        </p>
+        <p className="mt-0.5 text-xs text-[var(--dim)]">
+          自分は{opened.myFirst ? "先攻" : "後攻"} ／ {opened.turns}ターン
+        </p>
+        <ol className="mt-3 space-y-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs leading-relaxed">
+          {opened.log.map((line, i) => (
+            <li key={i} className="break-words">
+              {line}
+            </li>
+          ))}
+        </ol>
+      </div>
+    );
+  }
+
+  // デッキの組み合わせごとの成績（自分のデッキ × 仮想敵のデッキ）。
+  const combos = new Map<string, { my: string; opp: string; win: number; lose: number; draw: number }>();
+  for (const r of records ?? []) {
+    const key = `${r.myDeck}\u0000${r.oppDeck}`;
+    const c = combos.get(key) ?? { my: r.myDeck, opp: r.oppDeck, win: 0, lose: 0, draw: 0 };
+    c[r.result] += 1;
+    combos.set(key, c);
+  }
+
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        onClick={onBack}
+        className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
+      >
+        ← 戻る
+      </button>
+      <h2 className="mt-3 text-xl font-black">対戦記録</h2>
+      <p className="mt-1 text-xs text-[var(--dim)]">
+        AIシミュレーションの結果です。この端末のブラウザに保存されています。
+      </p>
+      {records === null ? (
+        <p className="mt-4 text-sm text-[var(--dim)]">読み込み中…</p>
+      ) : records.length === 0 ? (
+        <p className="mt-4 rounded-[var(--radius)] border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--dim)]">
+          まだ記録がありません。AIシミュレーションが終わると、自動で保存されます。
+        </p>
+      ) : (
+        <>
+          <h3 className="mt-4 text-sm font-black">デッキの組み合わせごとの勝率</h3>
+          <ul className="mt-1 space-y-1.5">
+            {[...combos.values()].map((c) => {
+              const total = c.win + c.lose + c.draw;
+              return (
+                <li
+                  key={`${c.my}|${c.opp}`}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                >
+                  <p className="break-words text-sm font-bold">
+                    自分「{c.my}」 vs 仮想敵「{c.opp}」
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--dim)]">
+                    {total}戦 {c.win}勝 {c.lose}敗
+                    {c.draw > 0 ? ` ${c.draw}分` : ""} ／ 勝率
+                    <strong className="ml-1 text-base text-[var(--text)]">
+                      {((c.win / total) * 100).toFixed(1)}%
+                    </strong>
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+          <h3 className="mt-4 text-sm font-black">記録の一覧（新しい順）</h3>
+          <ul className="mt-1 space-y-1.5">
+            {records.map((r) => (
+              <li
+                key={r.id}
+                className="flex items-stretch gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)]"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOpenId(r.id)}
+                  className="min-w-0 flex-1 px-3 py-2 text-left"
+                >
+                  <p className="text-xs text-[var(--dim)]">{when(r.at)}</p>
+                  <p className="break-words text-sm font-bold">
+                    <span className={resultColor(r.result)}>{resultText(r.result)}</span>
+                    <span className="ml-2">
+                      自分「{r.myDeck}」 vs 仮想敵「{r.oppDeck}」
+                    </span>
+                  </p>
+                  <p className="text-xs text-[var(--dim)]">
+                    自分は{r.myFirst ? "先攻" : "後攻"} ／ {r.turns}ターン ／ タップでログを見る
+                  </p>
+                </button>
+                {confirmId === r.id ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void deleteSimRecord(r.id).then(() => {
+                        setRecords((rows) => (rows ?? []).filter((x) => x.id !== r.id));
+                        setConfirmId(null);
+                      });
+                    }}
+                    className="shrink-0 rounded-r-xl bg-[var(--bad)] px-3 text-xs font-black text-white"
+                  >
+                    削除する
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="この記録を削除"
+                    onClick={() => setConfirmId(r.id)}
+                    className="shrink-0 px-3 text-xs font-bold text-[var(--dim)]"
+                  >
+                    削除
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 const SOLO_STORAGE_KEY = "loveca-solo-game-v1";
 // 旧版は戻る履歴を localStorage に入れていた。今は IndexedDB に入れるので、古い分は消す。
 const SOLO_HISTORY_KEY = "loveca-solo-history-v1";
@@ -17446,6 +17618,8 @@ function SoloPlay({
       const raw = localStorage.getItem(SOLO_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as SoloGame;
+      // 廃止した「対戦用」モードの途中データは読み込まない。
+      if ((parsed.config.mode as string | undefined) === "versus") return null;
       // Fill fields added after this game was saved.
       for (const player of parsed.players) {
         player.cheerDrawnIcons = player.cheerDrawnIcons ?? 0;
@@ -17548,6 +17722,7 @@ function SoloPlay({
   const [cheerCenterSide, setCheerCenterSide] = useState<Side | null>(null);
   // 開始画面で選ぶモード（対戦中は game.config.mode が正）。
   const [setupMode, setSetupMode] = useState<SoloMode>("solo");
+  const [showRecords, setShowRecords] = useState(false);
   // AIの自動アクションで増えたログを、行動単位で確認するための表示。
   const [feed, setFeed] = useState<{ title: string; lines: string[] } | null>(
     null,
@@ -18006,6 +18181,58 @@ function SoloPlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game, apply]);
 
+  // AIと対戦: 相手（AI）の番と、相手の能力解決・判定の選択は自動で進める。
+  // 自分が選ぶ手順には割り込まない。進まない状態が続いたら自動をやめる
+  // （画面の「相手…自動」ボタンで手動で進められる）。
+  const aiOppReady = (g: SoloGame): boolean => {
+    if (soloModeOf(g) !== "ai" || g.phase === "finished") return false;
+    if (g.activeResolution) {
+      if (g.activeResolution.side !== 1) return false;
+      const prompt = getCurrentPrompt(g);
+      if (prompt) {
+        if (prompt.kind === "selectEnter" && prompt.side !== 1) return false;
+        if (
+          (prompt.kind === "selectCards" ||
+            prompt.kind === "selectMembers" ||
+            prompt.kind === "selectArea" ||
+            prompt.kind === "choice" ||
+            prompt.kind === "optional") &&
+          prompt.ownerSide !== undefined &&
+          prompt.ownerSide !== 1
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (pendingList(g).length > 0) return priorityPendingSide(g) === 1;
+    if (g.phase === "judgment") return g.judgment?.pending[0] === 1;
+    return (
+      g.actor === 1 &&
+      (g.phase === "mulligan" ||
+        g.phase === "normal" ||
+        g.phase === "liveSet" ||
+        g.phase === "performance")
+    );
+  };
+  const aiOppStallRef = useRef({ sig: "", n: 0 });
+  useEffect(() => {
+    if (!game || !aiOppReady(game)) return;
+    const sig = simSignature(game);
+    if (aiOppStallRef.current.sig === sig && aiOppStallRef.current.n >= 3) return;
+    const timer = setTimeout(() => {
+      const before = gameRef.current ? simSignature(gameRef.current) : sig;
+      apply((x) => stepAiSimulation(x), true);
+      const after = gameRef.current;
+      if (!after || simSignature(after) === before) {
+        const st = aiOppStallRef.current;
+        aiOppStallRef.current = { sig: before, n: st.sig === before ? st.n + 1 : 1 };
+      }
+    }, 700);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game, apply]);
+
   // AIシミュレーション: 一定間隔でAIの手を1つずつ進める。状態が
   // 変わらない手が続いたら自動進行を止めて知らせる（無限ループ防止）。
   const simSignature = (g: SoloGame): string =>
@@ -18065,6 +18292,22 @@ function SoloPlay({
     }
     simDoneRef.current = true;
     const [a, b] = game.players;
+    {
+      const text = game.log.join("\n");
+      let hash = 5381;
+      for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+      void saveSimRecord({
+        // 同じ試合を（再読み込みなどで）二重に保存しないよう、ログの中身から決める。
+        id: `sim-${hash.toString(36)}-${game.log.length}-${game.turn}`,
+        at: new Date().toISOString(),
+        myDeck: a.deckName,
+        oppDeck: b.deckName,
+        myFirst: game.first === 0,
+        result: game.winner === "draw" ? "draw" : game.winner === 0 ? "win" : "lose",
+        turns: game.turn,
+        log: [...game.log],
+      });
+    }
     setFeed({
       title: "AIシミュレーション結果",
       lines: [
@@ -18073,7 +18316,7 @@ function SoloPlay({
           : `結果: ${SIDE_NAMES[game.winner as Side]}の勝利（成功ライブ3枚）`,
         `ターン数: ${game.turn}`,
         `自分「${a.deckName}」成功ライブ${a.success.length}枚 / 相手「${b.deckName}」成功ライブ${b.success.length}枚`,
-        "各ターンの主要アクションは「ログ」から全件確認できます。",
+        "この結果は対戦記録に保存しました（モード選択画面の「対戦記録を見る」）。",
       ],
     });
   }, [game]);
@@ -18131,14 +18374,11 @@ function SoloPlay({
       if (mode === "solo") {
         soloLog(g, `1人回し開始: 自分「${mine.deck.name}」の練習（相手は行動しません）`);
         soloLog(g, "先攻は自分です。自分のターンを繰り返し回せます");
-      } else if (mode === "versus") {
-        soloLog(g, `対戦開始: 自分「${mine.deck.name}」 vs 相手「${opp?.deck.name ?? ""}」（両側とも手動操作）`);
-        soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
       } else if (mode === "sim") {
-        soloLog(g, `AIシミュレーション開始: 自分「${mine.deck.name}」 vs 相手「${opp?.deck.name ?? ""}」`);
+        soloLog(g, `AIシミュレーション開始: 自分「${mine.deck.name}」 vs 仮想敵「${opp?.deck.name ?? ""}」（両側ともAIが操作）`);
         soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
       } else {
-        soloLog(g, `一人回し開始: 自分「${mine.deck.name}」 vs 相手「${opp?.deck.name ?? ""}」`);
+        soloLog(g, `AIと対戦開始: 自分「${mine.deck.name}」 vs 相手「${opp?.deck.name ?? ""}」（相手はAIが操作）`);
         soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
       }
       if (a.energyPadded > 0) {
@@ -22133,17 +22373,14 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
     const deckOptions = state.decks;
     const summaryOf = (id: number | null) =>
       deckOptions.find((d) => d.id === id) ?? null;
+    if (showRecords) {
+      return <SimRecordsView onBack={() => setShowRecords(false)} />;
+    }
     return (
       <div className="min-w-0">
         <h2 className="text-xl font-black">一人回し</h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-          {setupMode === "solo"
-            ? "自分のデッキだけを回す練習モードです。相手は行動せず、自分のターンを繰り返し回せます。成功ライブ3枚が目標です。"
-            : setupMode === "versus"
-              ? "先攻・後攻の両プレイヤーを自分で操作する対戦用モードです。人同士の対戦や両側の検証に使えます。成功ライブ3枚で勝利です。"
-              : setupMode === "sim"
-                ? "AI同士が自動で最後まで対戦します。進行は1手ずつ進み、全アクションがログに残ります。"
-                : "相手は自動で進みます。先攻はランダムです。相手の自動アクションは実行後に一覧で確認できます。未対応能力は手動補助で処理してください。成功ライブ3枚で勝利です。"}
+          デッキを回して練習・対戦・検証ができます。成功ライブ3枚で勝利です。
         </p>
         {notice && (
           <p className="mt-3 rounded-lg bg-[var(--surface2)] px-3 py-2 text-sm font-bold text-[var(--bad)]" role="alert">
@@ -22164,15 +22401,15 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
             <div>
               <span className="text-sm font-black">モード</span>
               <div
-                className="mt-1 grid grid-cols-2 gap-2"
+                className="mt-1 grid grid-cols-3 gap-2"
                 role="group"
                 aria-label="一人回しのモードを選ぶ"
               >
                 {(
                   [
                     ["solo", "1人回し", "自分のデッキだけを回す練習"],
-                    ["versus", "対戦用", "両側を手動で操作"],
-                    ["sim", "AIシミュレーション", "AI同士が自動で対戦"],
+                    ["ai", "AIと対戦", "自分 vs AIで対戦"],
+                    ["sim", "AIシミュレーション", "AI同士で対戦し、勝敗とログを記録"],
                   ] as Array<[SoloMode, string, string]>
                 ).map(([value, label, desc]) => (
                   <button
@@ -22180,28 +22417,41 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                     type="button"
                     aria-pressed={setupMode === value}
                     onClick={() => setSetupMode(value)}
-                    className={`rounded-xl border px-3 py-2.5 text-left ${
-                      value === "sim" ? "col-span-2" : ""
-                    } ${
+                    className={`flex min-w-0 flex-col items-start rounded-xl border px-2 py-2.5 text-left ${
                       setupMode === value
                         ? "border-[var(--accent)] bg-[var(--accent)]/10"
                         : "border-[var(--border)] bg-[var(--surface)]"
                     }`}
                   >
-                    <span className="block text-sm font-black">{label}</span>
-                    <span className="mt-0.5 block text-xs text-[var(--dim)]">
+                    <span className="block w-full break-words text-[13px] font-black leading-tight sm:text-sm">
+                      {label}
+                    </span>
+                    <span className="mt-1 block w-full break-words text-[10px] leading-snug text-[var(--dim)] sm:text-xs">
                       {desc}
                     </span>
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => setShowRecords(true)}
+                className="mt-2 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-2 text-sm font-bold"
+              >
+                対戦記録を見る
+              </button>
             </div>
             {(
               [
                 ["自分のデッキ", myDeckId, setMyDeckId],
                 ...(setupMode === "solo"
                   ? []
-                  : [["相手のデッキ", oppDeckId, setOppDeckId]]),
+                  : [
+                      [
+                        setupMode === "sim" ? "仮想敵のデッキ" : "相手のデッキ（AIが使う）",
+                        oppDeckId,
+                        setOppDeckId,
+                      ],
+                    ]),
               ] as Array<[string, number | null, (id: number | null) => void]>
             ).map(([label, value, setter]) => {
               const summary = summaryOf(value);
@@ -22258,8 +22508,10 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
               {starting
                 ? "デッキを読み込み中…"
                 : setupMode === "sim"
-                  ? "AIシミュレーション開始"
-                  : "シャッフルして開始"}
+                  ? "シミュレーション開始"
+                  : setupMode === "ai"
+                    ? "AIと対戦開始"
+                    : "シャッフルして開始"}
             </button>
           </div>
         )}
@@ -22295,11 +22547,9 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
               : "AI対戦・一時停止中"
             : soloModeOf(game) === "solo" && game.actor === 1
               ? "相手（練習用）の番"
-              : soloModeOf(game) === "versus"
-                ? `${SIDE_NAMES[game.actor]}の操作待ち`
-                : game.actor === 1
-                  ? "相手の番（自動）"
-                  : "あなたの操作待ち";
+              : game.actor === 1
+                ? "相手の番（AI）"
+                : "あなたの操作待ち";
   const actorPlayer = game.players[game.actor];
   const actorHearts = ownedHeartsOf(game, game.actor);
   // PC右パネル用: 下敷きのあるメンバー一覧。
