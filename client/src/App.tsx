@@ -17022,6 +17022,34 @@ function SoloPlay({
     }
   }, [game]);
 
+  // ターン開始のカットイン。メインフェイズに入った（ターンが始まった）ときに
+  // 一度だけ出す。再読み込み・戻る・AIシミュレーションでは出さない。
+  const [cutIn, setCutIn] = useState<{ key: string; turn: number; label: string } | null>(null);
+  const turnSeq = (g: SoloGame) => g.turn * 2 + (g.actor === g.first ? 0 : 1);
+  // これより新しいターンになったときだけ出す（戻る操作では出ない）。
+  const cutInMaxSeqRef = useRef(
+    game && game.phase !== "mulligan" ? turnSeq(game) : -1,
+  );
+  const cutInTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    // 新しい対戦（マリガン中・対戦なし）に入ったら数え直す。
+    if (!game || game.phase === "mulligan") {
+      cutInMaxSeqRef.current = -1;
+      return;
+    }
+    if (game.phase !== "normal") return;
+    const seq = turnSeq(game);
+    if (seq <= cutInMaxSeqRef.current) return;
+    cutInMaxSeqRef.current = seq;
+    if (soloModeOf(game) === "sim") return;
+    setCutIn({
+      key: `${seq}-${Date.now()}`,
+      turn: game.turn,
+      label: `${sideLabel(game, game.actor)}のターン`,
+    });
+    clearTimeout(cutInTimerRef.current);
+    cutInTimerRef.current = setTimeout(() => setCutIn(null), 1600);
+  }, [game]);
   const phaseKey = game
     ? `${game.turn}-${game.phase}-${game.actor}-${game.perfStep}`
     : "";
@@ -19567,6 +19595,8 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
     if (g.phase !== "mulligan" || g.activeResolution) return null;
     if (isAiControlled(g, g.actor)) return null;
     const p = g.players[g.actor];
+    // 一人回しの相手（練習用・手札なし）のマリガンでは画面を出さない。
+    if (p.dummy) return null;
     return (
       <div
         className="fixed inset-0 z-40 flex flex-col bg-[var(--surface)] text-[var(--text)]"
@@ -21224,6 +21254,18 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
       {renderSheet(game)}
       {renderSuccessPick(game)}
       {renderMulliganScreen(game)}
+      {cutIn && (
+        <div
+          key={cutIn.key}
+          aria-live="polite"
+          className="pointer-events-none fixed inset-0 z-[60] flex items-center overflow-hidden"
+        >
+          <div className="turn-cutin-band w-full bg-[var(--accent)] px-6 py-5 text-center text-[var(--on-accent)] shadow-2xl">
+            <p className="text-xs font-black tracking-[0.3em] opacity-80">TURN {cutIn.turn}</p>
+            <p className="mt-1 text-2xl font-black">{cutIn.label}</p>
+          </div>
+        </div>
+      )}
       {renderListModal(game)}
       {renderPeek(game)}
       </div>

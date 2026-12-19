@@ -113,3 +113,21 @@ textarea {
     min-height: 2.25rem;
   }
 }
+
+/* ターン開始のカットイン（左から入り、少し止まり、右へ抜ける） */
+@keyframes turn-cutin-band {
+  0% { transform: translateX(-105%); opacity: 0; }
+  14% { transform: translateX(0); opacity: 1; }
+  80% { transform: translateX(0); opacity: 1; }
+  100% { transform: translateX(105%); opacity: 0; }
+}
+@keyframes turn-cutin-fade {
+  0% { opacity: 0; }
+  15% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.turn-cutin-band { animation: turn-cutin-band 1.6s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .turn-cutin-band { animation: turn-cutin-fade 1.6s linear forwards; }
+}
