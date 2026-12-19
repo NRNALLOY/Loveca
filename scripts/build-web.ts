@@ -30,6 +30,10 @@ if (!result.success) {
 // カードデータ（public/）をそのまま配置する。
 const publicDir = join(root, "public");
 if (existsSync(publicDir)) cpSync(publicDir, dist, { recursive: true });
+// 縮小版のカード画像（あれば）を dist/img に配置する。
+const thumbs = join(root, ".cache", "img");
+if (existsSync(thumbs)) cpSync(thumbs, join(dist, "img"), { recursive: true });
+
 // ホーム画面に追加したときのアイコン等の指定。Bun のビルドが「部品」と誤解して
 // 探しに行かないよう、ビルド後の index.html に書き足す。
 const homeScreenTags = `    <!-- ホーム画面に追加したときのアイコン・名前・全画面表示の設定 -->

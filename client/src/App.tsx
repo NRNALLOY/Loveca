@@ -542,6 +542,8 @@ const imagePending = new Map<CardImageSize, Set<number>>();
 const imageInFlight = new Set<string>();
 const imageAttempts = new Map<string, number>();
 const imageFailed = new Set<string>();
+// 縮小版の画像が無い／読めないときに切り替える、公式サイトの画像のURL。
+const imageFallback = new Map<string, string>();
 const imageListeners = new Set<() => void>();
 let imageTimer: ReturnType<typeof setTimeout> | undefined;
 let imageFlushes = 0;
@@ -578,8 +580,9 @@ async function flushImageRequests() {
   imageFlushes += 1;
   try {
     const { images } = await api.getCardImages({ ids, size });
-    for (const { id, url } of images) {
+    for (const { id, url, fallbackUrl } of images) {
       if (url) {
+        if (fallbackUrl) imageFallback.set(imageKey(id, size), fallbackUrl);
         imageCache.set(imageKey(id, size), url);
         imageAttempts.delete(imageKey(id, size));
         imageFailed.delete(imageKey(id, size));
@@ -638,6 +641,13 @@ function preloadCardImages(ids: number[], size: CardImageSize = "small") {
 /** The <img> itself failed (stale/broken blob URL): drop it and refetch. */
 function evictCardImage(id: number, size: CardImageSize) {
   const key = imageKey(id, size);
+  // 縮小版が読めなかったら、まず公式サイトの画像に切り替える（1回だけ）。
+  const fallback = imageFallback.get(key);
+  if (fallback && imageCache.get(key) !== fallback) {
+    imageCache.set(key, fallback);
+    notifyImageListeners();
+    return;
+  }
   imageCache.delete(key);
   const attempts = (imageAttempts.get(key) ?? 0) + 1;
   imageAttempts.set(key, attempts);

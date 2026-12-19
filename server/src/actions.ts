@@ -19,6 +19,7 @@ type Ctx,
 import { asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import * as schema from "./schema";
+import { thumbPath } from "./image-keys";
 
 const API_BASE = "https://llofficial-cardgame.com/manage/card-list-user";
 const POINT_URL = "https://llofficial-cardgame.com/lovecapointsystem/";
@@ -1677,14 +1678,18 @@ return searchCatalog(catalog, args);
 
 getCardImages: defineAction({
 description:
-"Returns the official-site image URL for each given card id (browser version: images are shown straight from the official site; the size argument is accepted for compatibility).",
+"Returns a thumbnail URL (our own light WebP copy, by size) plus the official-site URL as a fallback for each given card id.",
 request: z.object({
 ids: z.array(z.number().int()).min(1).max(120),
 size: z.enum(["small", "medium", "large"]).default("large"),
 }),
 response: z.object({
 images: z.array(
-z.object({ id: z.number(), url: z.string().nullable()}),
+z.object({
+id: z.number(),
+url: z.string().nullable(),
+fallbackUrl: z.string().nullable().optional(),
+}),
 ),
 }),
 async handler(ctx, args) {
@@ -1695,16 +1700,25 @@ const rows = await ctx
 .from(schema.cards)
 .where(inArray(schema.cards.id, uniqueIds));
 const rowById = new Map(rows.map((row) => [row.id, row]));
-const urlById = new Map<number, string | null>();
+const urlById = new Map<number, { url: string; fallbackUrl: string } | null>();
 for (const id of uniqueIds) {
 const row = rowById.get(id);
 urlById.set(
 id,
-row && row.picture ? IMAGE_BASE + encodeURI(row.picture) : null,
+row && row.picture
+? {
+url: thumbPath(row.picture, args.size),
+fallbackUrl: IMAGE_BASE + encodeURI(row.picture),
+}
+: null,
 );
 }
 return {
-images: uniqueIds.map((id) => ({ id, url: urlById.get(id)?? null})),
+images: uniqueIds.map((id) => ({
+id,
+url: urlById.get(id)?.url ?? null,
+fallbackUrl: urlById.get(id)?.fallbackUrl ?? null,
+})),
 };
 },
 }),

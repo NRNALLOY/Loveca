@@ -5,6 +5,7 @@
   "scripts": {
     "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json && bun x tsc --noEmit -p tests/tsconfig.json",
     "test": "bun test tests/",
+    "images": "bun scripts/build-images.ts",
     "catalog": "bun scripts/build-catalog.ts",
     "build": "bun scripts/build-web.ts",
     "dev": "bun scripts/dev.ts"
@@ -23,6 +24,7 @@
     "@types/react-dom": "19.2.3",
     "@types/sql.js": "^1.4.9",
     "bun-plugin-tailwind": "^0.1.2",
+    "sharp": "^0.35.6",
     "tailwindcss": "4.1.13",
     "tailwindcss-safe-area": "1.3.0",
     "typescript": "5.6.3"

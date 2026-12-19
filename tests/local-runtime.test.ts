@@ -144,7 +144,7 @@ describe("ブラウザ内サーバー役", () => {
     const state = (await rt.call("getState", {})) as any;
     expect(state.decks.map((d: any) => d.name)).toEqual(["貼り付けデッキ"]);
 
-    // 画像: 絵の登録があるカードは公式サイトの住所、無いカードは null。
+    // 画像: 絵の登録があるカードは縮小版の住所（と予備の公式住所）、無いカードは null。
     rt.db
       .update(schema.cards)
       .set({ picture: "test/sample 1.png" })
@@ -157,9 +157,20 @@ describe("ブラウザ内サーバー役", () => {
     expect(out.images).toEqual([
       {
         id: m1!.id,
-        url: "https://llofficial-cardgame.com/wordpress/wp-content/images/cardlist/test/sample%201.png",
+        url: "./img/384/test_sample_1.webp",
+        fallbackUrl:
+          "https://llofficial-cardgame.com/wordpress/wp-content/images/cardlist/test/sample%201.png",
       },
-      { id: m2!.id, url: null },
+      { id: m2!.id, url: null, fallbackUrl: null },
     ]);
+  });
+});
+
+describe("縮小画像の名前", () => {
+  test("サイズごとの住所と、記号の置き換え", async () => {
+    const { thumbKey, thumbPath } = await import("../server/src/image-keys");
+    expect(thumbKey("PBLS02/PL!S-pb2-000-R.png")).toBe("PBLS02_PL_S-pb2-000-R.webp");
+    expect(thumbPath("a/b c.png", "small")).toBe("./img/192/a_b_c.webp");
+    expect(thumbPath("a/b c.png", "medium")).toBe("./img/256/a_b_c.webp");
   });
 });

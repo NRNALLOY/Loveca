@@ -58,6 +58,28 @@ jobs:
             git push
           fi
 
+      # カード画像の縮小版（軽い画像）。作った分は保管庫（キャッシュ）に残し、
+      # 次回からは新しいカードの分だけ作る。画像はリポジトリ本体には保存しない。
+      - name: 縮小画像の保管庫を読み込み
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/img
+          key: card-thumbs-${{ github.run_id }}
+          restore-keys: card-thumbs-
+
+      - name: カード画像の縮小版を作成
+        id: images
+        run: bun run images
+        # 失敗しても公開は続ける（画面側は公式の画像で代用する）
+        continue-on-error: true
+
+      - name: 縮小画像を保管庫に保存
+        if: always() && steps.images.outputs.added != '' && steps.images.outputs.added != '0'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/img
+          key: card-thumbs-${{ github.run_id }}
+
       - name: 公開用ファイルを作成
         run: bun run build
 
