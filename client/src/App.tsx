@@ -17439,6 +17439,26 @@ function SimRecordsView({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** AIシミュレーションを複数回まとめて回しているときの進み具合と集計。 */
+interface BatchProgress {
+  myDeck: string;
+  oppDeck: string;
+  total: number;
+  done: number;
+  win: number;
+  lose: number;
+  draw: number;
+  /** 自動で進められず、記録しなかった回数。 */
+  failed: number;
+  turnsSum: number;
+  firstGames: number;
+  firstWin: number;
+  secondGames: number;
+  secondWin: number;
+  finished: boolean;
+  cancelled: boolean;
+}
+
 const SOLO_STORAGE_KEY = "loveca-solo-game-v1";
 // 旧版は戻る履歴を localStorage に入れていた。今は IndexedDB に入れるので、古い分は消す。
 const SOLO_HISTORY_KEY = "loveca-solo-history-v1";
@@ -17723,6 +17743,10 @@ function SoloPlay({
   // 開始画面で選ぶモード（対戦中は game.config.mode が正）。
   const [setupMode, setSetupMode] = useState<SoloMode>("solo");
   const [showRecords, setShowRecords] = useState(false);
+  // AIシミュレーションを「まとめて」回す回数と、その進み具合。
+  const [simCount, setSimCount] = useState(1);
+  const [batch, setBatch] = useState<BatchProgress | null>(null);
+  const batchCancelRef = useRef(false);
   // AIの自動アクションで増えたログを、行動単位で確認するための表示。
   const [feed, setFeed] = useState<{ title: string; lines: string[] } | null>(
     null,
@@ -18320,6 +18344,121 @@ function SoloPlay({
       ],
     });
   }, [game]);
+
+  // 画面を見せずにAIシミュレーションを count 回続けて回し、1試合ごとに記録する。
+  const runBatch = async (config: SoloConfig, count: number) => {
+    const illegal = [config.myDeckId, config.oppDeckId]
+      .map((id) => state.decks.find((d) => d.id === id))
+      .find((d) => !d || !d.legal);
+    if (illegal !== undefined) {
+      setNotice("構築条件を満たしていないデッキは選択できません。");
+      return;
+    }
+    setNotice("");
+    batchCancelRef.current = false;
+    const sleep0 = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    try {
+      const mine = await api.getDeck({ id: config.myDeckId });
+      const opp = await api.getDeck({ id: config.oppDeckId });
+      const progress: BatchProgress = {
+        myDeck: mine.deck.name,
+        oppDeck: opp.deck.name,
+        total: count,
+        done: 0,
+        win: 0,
+        lose: 0,
+        draw: 0,
+        failed: 0,
+        turnsSum: 0,
+        firstGames: 0,
+        firstWin: 0,
+        secondGames: 0,
+        secondWin: 0,
+        finished: false,
+        cancelled: false,
+      };
+      setBatch({ ...progress });
+      for (let n = 0; n < count; n += 1) {
+        if (batchCancelRef.current) {
+          progress.cancelled = true;
+          break;
+        }
+        let record: SimRecord | null = null;
+        try {
+          const a = buildPlayer(mine.deck.name, mine.entries);
+          const b = buildPlayer(opp.deck.name, opp.entries);
+          const first: Side = Math.random() < 0.5 ? 0 : 1;
+          const g: SoloGame = {
+            config: { ...config, mode: "sim" },
+            players: [a.player, b.player],
+            first,
+            turn: 1,
+            phase: "mulligan",
+            actor: first,
+            perfStep: "reveal",
+            judgment: null,
+            winner: null,
+            bladeHeartMissing: a.bladeHeartMissing || b.bladeHeartMissing,
+            log: [],
+            pendingAbilities: [],
+            activeResolution: null,
+            abilitySeq: 0,
+          };
+          soloLog(g, `AIシミュレーション開始: 自分「${mine.deck.name}」 vs 仮想敵「${opp.deck.name}」（両側ともAIが操作）`);
+          soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
+          for (const side of [0, 1] as Side[]) drawCards(g, side, 6, "初手");
+          soloLog(g, `${sideLabel(g, first)}のマリガン（任意枚数を戻せます）`);
+          let stall = 0;
+          for (let step = 0; step < 6000 && g.phase !== "finished"; step += 1) {
+            const before = simSignature(g);
+            stepAiSimulation(g);
+            if (simSignature(g) === before) {
+              stall += 1;
+              if (stall >= 3) break;
+            } else {
+              stall = 0;
+            }
+          }
+          if (g.phase === "finished") {
+            record = {
+              id: `sim-${Date.now().toString(36)}-${n}-${Math.random().toString(36).slice(2, 7)}`,
+              at: new Date().toISOString(),
+              myDeck: mine.deck.name,
+              oppDeck: opp.deck.name,
+              myFirst: first === 0,
+              result: g.winner === "draw" ? "draw" : g.winner === 0 ? "win" : "lose",
+              turns: g.turn,
+              log: [...g.log],
+            };
+          }
+        } catch {
+          record = null;
+        }
+        if (record) {
+          await saveSimRecord(record);
+          progress[record.result] += 1;
+          progress.turnsSum += record.turns;
+          if (record.myFirst) {
+            progress.firstGames += 1;
+            if (record.result === "win") progress.firstWin += 1;
+          } else {
+            progress.secondGames += 1;
+            if (record.result === "win") progress.secondWin += 1;
+          }
+        } else {
+          progress.failed += 1;
+        }
+        progress.done = n + 1;
+        setBatch({ ...progress });
+        await sleep0();
+      }
+      progress.finished = true;
+      setBatch({ ...progress });
+    } catch (e) {
+      setBatch(null);
+      setNotice(e instanceof Error ? e.message : "シミュレーションを始められませんでした");
+    }
+  };
 
   const startGame = useCallback(async (config: SoloConfig) => {
     const mode: SoloMode = config.mode ?? "ai";
@@ -22373,6 +22512,84 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
     const deckOptions = state.decks;
     const summaryOf = (id: number | null) =>
       deckOptions.find((d) => d.id === id) ?? null;
+    if (batch) {
+      const b = batch;
+      const played = b.win + b.lose + b.draw;
+      const pct = (n: number, d: number) => (d > 0 ? `${((n / d) * 100).toFixed(1)}%` : "—");
+      return (
+        <div className="min-w-0">
+          <h2 className="text-xl font-black">AIシミュレーション</h2>
+          <p className="mt-1 break-words text-sm">
+            自分「{b.myDeck}」 vs 仮想敵「{b.oppDeck}」
+          </p>
+          <div className="mt-4 space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+            <p className="text-sm font-black">
+              {b.finished
+                ? b.cancelled
+                  ? `中止しました（${b.done}/${b.total}回まで）`
+                  : `${b.total}回の対戦が終わりました`
+                : `対戦中… ${b.done}/${b.total}回`}
+            </p>
+            <div className="h-2 overflow-hidden rounded-full bg-[var(--surface2)]">
+              <div
+                className="h-full bg-[var(--accent)] transition-all"
+                style={{ width: `${(b.done / b.total) * 100}%` }}
+              />
+            </div>
+            <p className="text-sm">
+              <strong className="text-2xl">{pct(b.win, played)}</strong>
+              <span className="ml-2 text-[var(--dim)]">
+                勝率（{b.win}勝 {b.lose}敗{b.draw > 0 ? ` ${b.draw}分` : ""}）
+              </span>
+            </p>
+            <ul className="space-y-1 text-xs text-[var(--dim)]">
+              <li>先攻のとき: {pct(b.firstWin, b.firstGames)}（{b.firstWin}勝 / {b.firstGames}戦）</li>
+              <li>後攻のとき: {pct(b.secondWin, b.secondGames)}（{b.secondWin}勝 / {b.secondGames}戦）</li>
+              <li>1試合の平均ターン数: {played > 0 ? (b.turnsSum / played).toFixed(1) : "—"}</li>
+              {b.failed > 0 && (
+                <li>自動で進められず、記録しなかった試合: {b.failed}回</li>
+              )}
+            </ul>
+            <p className="text-xs leading-relaxed text-[var(--dim)]">
+              1試合ごとに、対戦記録へ保存しています。
+            </p>
+          </div>
+          <div className="mt-3 flex gap-2">
+            {!b.finished ? (
+              <button
+                type="button"
+                onClick={() => {
+                  batchCancelRef.current = true;
+                }}
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-2.5 text-sm font-black"
+              >
+                中止する
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBatch(null);
+                    setShowRecords(true);
+                  }}
+                  className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-2.5 text-sm font-black"
+                >
+                  対戦記録を見る
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBatch(null)}
+                  className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-black text-[var(--on-accent)]"
+                >
+                  閉じる
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      );
+    }
     if (showRecords) {
       return <SimRecordsView onBack={() => setShowRecords(false)} />;
     }
@@ -22482,6 +22699,33 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                 </label>
               );
             })}
+            {setupMode === "sim" && (
+              <div>
+                <span className="text-sm font-black">回数</span>
+                <div className="mt-1 grid grid-cols-4 gap-2" role="group" aria-label="シミュレーションの回数を選ぶ">
+                  {[1, 10, 50, 100].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={simCount === n}
+                      onClick={() => setSimCount(n)}
+                      className={`rounded-xl border py-2 text-sm font-black ${
+                        simCount === n
+                          ? "border-[var(--accent)] bg-[var(--accent)]/10"
+                          : "border-[var(--border)] bg-[var(--surface)]"
+                      }`}
+                    >
+                      {n}回
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                  {simCount === 1
+                    ? "1回は、1手ずつ画面で見られます。"
+                    : "2回以上は、画面を見せずに続けて対戦し、勝率をまとめます。"}
+                </p>
+              </div>
+            )}
             <button
               type="button"
               disabled={
@@ -22500,7 +22744,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                     mode: "solo",
                   });
                 } else if (oppDeckId !== null) {
-                  void startGame({ myDeckId, oppDeckId, mode: setupMode });
+                  if (setupMode === "sim" && simCount > 1) {
+                    void runBatch({ myDeckId, oppDeckId, mode: "sim" }, simCount);
+                  } else {
+                    void startGame({ myDeckId, oppDeckId, mode: setupMode });
+                  }
                 }
               }}
               className="w-full rounded-xl bg-[var(--accent)] py-3 text-base font-black text-[var(--on-accent)] disabled:opacity-50"
