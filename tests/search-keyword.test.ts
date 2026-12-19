@@ -1,0 +1,140 @@
+// Regression tests for the catalog keyword search (searchCards).
+//
+// Bug (reported 2026-12-18): searching 「ミア」 returned 314 cards instead
+// of the 22 ミア・テイラー cards. Cause: the keyword haystack included the
+// product / set name (expansionName), and 「プレミアムブースター」
+// contains the substring 「ミア」 (プ・レ・**ミア**・ム), so every
+// premium-booster card matched a name search for an unrelated member.
+//
+// Fix: cardMatchesKeyword (server/src/actions.ts) matches only the card's
+// own fields — name, card number, card text, group name, unit name, role
+// tags, blade heart, heart colors/counts, live score — and never the
+// product/set name. Verified against the stored catalog (app.db) at fix
+// time: 「ミア」 314 hits before → 22 hits after, all ミア・テイラー.
+//
+// Run with the rest of the baseline: bun test tests/
+
+import { describe, expect, test } from "bun:test";
+import {
+  cardMatchesKeyword,
+  type KeywordSearchTarget,
+} from "../server/src/actions";
+import type { CatalogFixture } from "./classification";
+import catalogJson from "./fixtures/catalog.json";
+
+const catalog = catalogJson as unknown as CatalogFixture;
+
+function target(
+  overrides: Partial<KeywordSearchTarget> = {},
+): KeywordSearchTarget {
+  return {
+    name: "高坂穂乃果",
+    cardNumber: "PL!-pb1-001-N",
+    text: "",
+    groupName: "μ's",
+    unitName: "Printemps",
+    bladeHeart: "-",
+    liveScore: null,
+    hearts: [0, 0, 0, 0, 0, 0, 0],
+    tags: [],
+    ...overrides,
+  };
+}
+
+describe("keyword search: ミア regression", () => {
+  test("root cause: プレミアム contains the substring ミア", () => {
+    // This is why the product/set name must stay out of the haystack.
+    expect("プレミアム".includes("ミア")).toBe(true);
+    expect("プレミアムブースター ラブライブ！".includes("ミア")).toBe(true);
+  });
+
+  test("a premium-booster card with no ミア in its own fields does not match", () => {
+    // 高坂穂乃果 PL!-pb1-001 is a プレミアムブースター card; only its
+    // (unsearched) product name contained ミア.
+    expect(cardMatchesKeyword(target(), "ミア")).toBe(false);
+  });
+
+  test("ミア・テイラー herself matches by name", () => {
+    const mia = target({
+      name: "ミア・テイラー",
+      cardNumber: "PL!N-bp3-011-R",
+      groupName: "虹ヶ咲",
+      unitName: "R3BIRTH",
+    });
+    expect(cardMatchesKeyword(mia, "ミア")).toBe(true);
+    expect(cardMatchesKeyword(mia, "テイラー")).toBe(true);
+    expect(cardMatchesKeyword(mia, "ミア・テイラー")).toBe(true);
+  });
+
+  test("a card whose text references ミア still matches (effect search kept)", () => {
+    const referencing = target({
+      name: "エマ・ヴェルデ",
+      text: "自分のステージに「ミア・テイラー」がいる場合、スコアを＋1する。",
+    });
+    expect(cardMatchesKeyword(referencing, "ミア")).toBe(true);
+  });
+
+  test("fixture catalog: ミア returns exactly the ミア・テイラー cards", () => {
+    const hits = catalog.cards.filter((card) =>
+      cardMatchesKeyword(
+        {
+          name: card.name,
+          cardNumber: card.cardNumber,
+          text: card.text,
+          groupName: card.groupName,
+          unitName: card.unitName,
+          bladeHeart: card.bladeHeart,
+          liveScore: card.liveScore,
+          hearts: card.hearts,
+          tags: [],
+        },
+        "ミア",
+      ),
+    );
+    expect(hits.length).toBe(22);
+    expect(new Set(hits.map((card) => card.name))).toEqual(
+      new Set(["ミア・テイラー"]),
+    );
+  });
+});
+
+describe("keyword search: other fields keep working", () => {
+  test("card number, group and unit are searchable", () => {
+    const mia = target({
+      name: "ミア・テイラー",
+      cardNumber: "PL!N-bp3-011-R",
+      groupName: "虹ヶ咲",
+      unitName: "R3BIRTH",
+    });
+    expect(cardMatchesKeyword(mia, "PL!N-bp3-011")).toBe(true);
+    expect(cardMatchesKeyword(mia, "虹ヶ咲")).toBe(true);
+    expect(cardMatchesKeyword(mia, "R3BIRTH")).toBe(true);
+    // Case-insensitive: the pre-fix haystack lowercased only its last
+    // segment, so lowercase Latin keywords never matched card numbers.
+    expect(cardMatchesKeyword(mia, "pl!n-bp3-011")).toBe(true);
+    expect(cardMatchesKeyword(mia, "r3birth")).toBe(true);
+  });
+
+  test("role tags, blade heart, heart words and live score are searchable", () => {
+    const live = target({
+      name: "テストライブ",
+      bladeHeart: "青1",
+      liveScore: 3,
+      hearts: [0, 2, 0, 0, 0, 0, 0],
+      tags: ["ドロー"],
+    });
+    expect(cardMatchesKeyword(live, "ドロー")).toBe(true);
+    expect(cardMatchesKeyword(live, "青1")).toBe(true);
+    expect(cardMatchesKeyword(live, "桃ハート2")).toBe(true);
+    expect(cardMatchesKeyword(live, "スコア3")).toBe(true);
+    expect(cardMatchesKeyword(live, "スコア4")).toBe(false);
+  });
+
+  test("multiple words are ANDed; blank keyword matches everything", () => {
+    const mia = target({ name: "ミア・テイラー", groupName: "虹ヶ咲" });
+    expect(cardMatchesKeyword(mia, "ミア 虹ヶ咲")).toBe(true);
+    expect(cardMatchesKeyword(mia, "ミア 穂乃果")).toBe(false);
+    expect(cardMatchesKeyword(mia, "")).toBe(true);
+    expect(cardMatchesKeyword(mia, "  ")).toBe(true);
+  });
+});

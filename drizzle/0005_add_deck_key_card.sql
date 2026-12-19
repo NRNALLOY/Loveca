@@ -1,0 +1,1 @@
+ALTER TABLE decks ADD COLUMN key_card_id INTEGER;

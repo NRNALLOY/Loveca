@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "incremental": false,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM"],
+    "resolveJsonModule": true,
+    "rootDir": "..",
+    "types": ["bun-types", "react", "react-dom"]
+  },
+  "include": ["./**/*", "../client/src/**/*", "../server/src/**/*", "../scripts/**/*"]
+}

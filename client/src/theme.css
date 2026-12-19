@@ -1,0 +1,115 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f3f0ff;
+  --surface: #ffffff;
+  --surface2: #ece7ff;
+  --text: #221c45;
+  --dim: #6d639c;
+  --border: #d9d2f5;
+  --accent: #e83e8c;
+  --on-accent: #ffffff;
+  --cyan: #0e9bc4;
+  --gold: #d9930d;
+  --good: #1d9e6c;
+  --bad: #d93b4e;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12101f;
+    --surface: #1c1930;
+    --surface2: #262142;
+    --text: #f4f1ff;
+    --dim: #a79fd0;
+    --border: #38315e;
+    --accent: #ff4d8d;
+    --on-accent: #ffffff;
+    --cyan: #38c8e8;
+    --gold: #ffc93c;
+    --good: #3ddc97;
+    --bad: #ff6b7a;
+  }
+}
+
+body {
+  /* No webfont: the app frame blocks off-origin stylesheets/fonts. */
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP",
+    "Yu Gothic UI", "Yu Gothic", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/*
+ * スマホで画面が左右に振れないよう横方向を固定する。
+ * - overflow-x: clip（古いブラウザ向けに hidden を先に宣言）で、
+ *   どこかの要素がはみ出しても横スクロール自体を発生させない。
+ * - overscroll-behavior-x: none で端でのラバーバンド（引っ張ると
+ *   画面がずれて戻る動き）を止める。
+ * - touch-action: pan-y で横スワイプをスクロールとして扱わせない
+ *   （縦スクロールとピンチズームはそのまま使える）。
+ */
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
+body {
+  position: relative;
+  touch-action: pan-y pinch-zoom;
+}
+
+[data-generated-space-root] {
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* 画像・入力欄が親の幅を超えてページを押し広げないようにする。 */
+img,
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+
+.stage-label {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  letter-spacing: 0.04em;
+}
+
+/* Phone tap targets: at least 36px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
