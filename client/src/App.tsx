@@ -513,6 +513,11 @@ function BladeHeartValue({ bladeHeart }: { bladeHeart: string }) {
 }
 
 /** 効果テキスト中の [heart01] などのアイコン表記を絵文字に置き換える。 */
+/** 「登場」「起動」などの能力の種類を、画像アイコン（【】つき）で表示する。 */
+function triggerIcons(labels: string[]): ReactNode {
+  return labels.map((l, i) => <span key={i}>{renderCardText(`【${l}】`)}</span>);
+}
+
 const BLADE_MARK = "\uE000";
 
 /** ブレードのアイコン（背景なしの透過画像）。 */
@@ -529,6 +534,16 @@ function BladeInlineIcon({ className = "h-[1.5em] w-[1.5em] align-[-0.35em]" }: 
 
 function renderCardText(text: string): ReactNode {
   const replaced = text
+    .replace(/\[無2\]/g, "\uE001h0\uE002\uE001h0\uE002")
+    .replace(/🗡️?/g, BLADE_MARK)
+    .replace(/🤍/g, "\uE001h0\uE002")
+    .replace(/🩷/g, "\uE001h1\uE002")
+    .replace(/❤️?/g, "\uE001h2\uE002")
+    .replace(/💛/g, "\uE001h3\uE002")
+    .replace(/💚/g, "\uE001h4\uE002")
+    .replace(/💙/g, "\uE001h5\uE002")
+    .replace(/💜/g, "\uE001h6\uE002")
+    .replace(/🌈/g, "\uE001sheart-all\uE002")
     .replace(/\[heart0([0-6])\]/g, (_m, n: string) => `\uE001h${n}\uE002`)
     .replace(/\[heart0\]/g, "\uE001h0\uE002")
     .replace(/\[ALLハート\]/g, "\uE001sheart-all\uE002")
@@ -1806,7 +1821,7 @@ function CardDetailContent({
                       : "bg-[var(--bad)] text-white"
                 }`}
               >
-                【{ability.triggers.map((t) => TRIGGER_LABELS[t]).join("・")}】
+                {triggerIcons(ability.triggers.map((t) => TRIGGER_LABELS[t]))}
                 {ability.supported ? "自動処理" : ability.partial ? "一部自動" : "手動補助"}
               </span>
             ))}
@@ -1832,7 +1847,9 @@ function CardDetailContent({
           {card.blade !== null && (
             <div className="flex gap-2">
               <dt className="w-20 shrink-0 font-bold text-[var(--dim)]">ブレード</dt>
-              <dd>🗡️ {card.blade}</dd>
+              <dd>
+                <BladeInlineIcon className="h-[1.4em] w-[1.4em] align-[-0.3em]" /> {card.blade}
+              </dd>
             </div>
           )}
           {card.bladeHeart && card.bladeHeart !== "-" && (
@@ -17991,7 +18008,7 @@ function SoloPlay({
             title={boardInstruction ?? undefined}
           >
             {boardInstruction ??
-              `能力解決中「${resolution.sourceCard.name}」【${TRIGGER_LABELS[resolution.trigger]}】`}
+              renderCardText(`能力解決中「${resolution.sourceCard.name}」【${TRIGGER_LABELS[resolution.trigger]}】`)}
           </span>
           {boardPrompt && (
             <button
@@ -18050,7 +18067,7 @@ function SoloPlay({
                   beginAbility(label, () => apply((x) => startResolution(x, item)))
                 }
               >
-                ✨{label}
+                ✨{renderCardText(label)}
               </button>
             );
           }
@@ -18067,7 +18084,7 @@ function SoloPlay({
                   setNotice("効果処理ON：終わったら「完了」を押してください。");
                 }}
               >
-                {label}手動
+                {renderCardText(label)}手動
               </button>
               <button
                 type="button"
@@ -18452,7 +18469,7 @@ function SoloPlay({
                 className="rounded-full border border-[var(--border)] px-4 py-2.5 text-sm font-black"
                 onClick={() => apply((x) => advanceResolution(x, { color }))}
               >
-                {HEART_EMOJI[color]} {HEART_COLORS[color]}ハート
+                {renderCardText(HEART_EMOJI[color] ?? "")} {HEART_COLORS[color]}ハート
               </button>
             ))}
           </div>
@@ -18583,7 +18600,7 @@ function SoloPlay({
             <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
               <p className="min-w-0 truncate font-black">
                 {sideLabel(g, resolution.side)}「{resolution.sourceCard.name}」
-                【{TRIGGER_LABELS[resolution.trigger]}】能力
+                {triggerIcons([TRIGGER_LABELS[resolution.trigger]])}能力
               </p>
               <button
                 type="button"
@@ -18624,7 +18641,7 @@ function SoloPlay({
           >
             <p className="font-black">
               {sideLabel(g, resolution.side)}「{resolution.sourceCard.name}」
-              【{TRIGGER_LABELS[resolution.trigger]}】能力
+              {triggerIcons([TRIGGER_LABELS[resolution.trigger]])}能力
             </p>
             {ability && (
               <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-[var(--surface2)] px-3 pb-3 pt-3.5 text-sm leading-[1.95]">
@@ -18656,7 +18673,7 @@ function SoloPlay({
           <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
             <p className="min-w-0 font-black">
               {sideLabel(g, resolution.side)}「{resolution.sourceCard.name}」
-              【{TRIGGER_LABELS[resolution.trigger]}】能力
+              {triggerIcons([TRIGGER_LABELS[resolution.trigger]])}能力
               {ability && (
                 <span
                   className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-black ${
@@ -20368,7 +20385,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   <span className="block text-sm font-black">
                     「{item.sourceCard.name}」
                     <span className="ml-1 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-black text-[var(--on-accent)]">
-                      {TRIGGER_LABELS[item.trigger]}
+                      {triggerIcons([TRIGGER_LABELS[item.trigger]])}
                     </span>
                   </span>
                   {ability && (
@@ -20514,22 +20531,26 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                 <p className="text-xs font-black text-[var(--dim)]">不足していたもの</p>
                 <ul className="mt-1 space-y-0.5 text-sm font-bold">
                   {r.shortages.map((t, i) => (
-                    <li key={i}>・{t}</li>
+                    <li key={i}>・{renderCardText(t)}</li>
                   ))}
                 </ul>
                 <p className="mt-2 text-xs text-[var(--dim)]">
                   必要：
-                  {r.required
-                    .map((n, i) => (n > 0 ? `${HEART_EMOJI[i]}×${n}` : ""))
-                    .filter(Boolean)
-                    .join(" ") || "なし"}
+                  {renderCardText(
+                    r.required
+                      .map((n, i) => (n > 0 ? `${HEART_EMOJI[i]}×${n}` : ""))
+                      .filter(Boolean)
+                      .join(" ") || "なし",
+                  )}
                   　持っていた：
-                  {[
-                    ...r.owned.map((n, i) => (n > 0 ? `${HEART_EMOJI[i]}×${n}` : "")),
-                    r.ownedAll > 0 ? `🌈×${r.ownedAll}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ") || "なし"}
+                  {renderCardText(
+                    [
+                      ...r.owned.map((n, i) => (n > 0 ? `${HEART_EMOJI[i]}×${n}` : "")),
+                      r.ownedAll > 0 ? `🌈×${r.ownedAll}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || "なし",
+                  )}
                 </p>
                 <p className="mt-1 text-xs text-[var(--dim)]">ライブカードは控え室へ置かれました。</p>
               </div>
@@ -20923,7 +20944,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {HEART_COLORS.map((color, i) => (
                     <span key={color} className="inline-flex items-center gap-1 rounded-full bg-[var(--surface2)] px-1.5 py-1 text-xs font-bold">
-                      {HEART_EMOJI[i]}
+                      {renderCardText(HEART_EMOJI[i] ?? "")}
                       <button
                         type="button"
                         aria-label={`${card.name}の${color}ハート修正を減らす`}
@@ -21419,7 +21440,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
           <div className="mt-1 flex flex-wrap gap-1.5">
             {HEART_COLORS.map((color, i) => (
               <span key={color} className="inline-flex items-center gap-1 rounded-full bg-[var(--surface2)] px-1.5 py-1 text-xs font-bold">
-                {HEART_EMOJI[i]}
+                {renderCardText(HEART_EMOJI[i] ?? "")}
                 <button
                   type="button"
                   aria-label={`${SIDE_NAMES[side]}の${color}ハート修正を減らす`}
@@ -21988,17 +22009,19 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                 key={i}
                 className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none"
               >
-                {HEART_EMOJI[i]}
+                {renderCardText(HEART_EMOJI[i] ?? "")}
                 {actorHearts.hearts[i]}
               </span>
             ))}
           {actorHearts.all > 0 && (
             <span className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none">
-              🌈{actorHearts.all}
+              {renderCardText("🌈")}
+              {actorHearts.all}
             </span>
           )}
           <span className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none text-[var(--dim)]">
-            🗡️{bladeTotalOf(game, game.actor)}
+            {renderCardText("🗡️")}
+            {bladeTotalOf(game, game.actor)}
           </span>
           {actorPlayer.liveZone.length > 0 && (
             <span className="shrink-0 whitespace-nowrap text-[11px] font-bold leading-none text-[var(--dim)]">
@@ -22069,7 +22092,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             <ol className="mt-2 space-y-1 text-sm leading-relaxed">
               {[...game.log].reverse().map((line, i) => (
                 <li key={`${game.log.length - i}-${line}`} className="break-words">
-                  {line}
+                  {renderCardText(line)}
                 </li>
               ))}
             </ol>
@@ -22114,7 +22137,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                   <span className="shrink-0 font-black text-[var(--dim)]">
                     {i + 1}
                   </span>
-                  <span className="min-w-0">{line}</span>
+                  <span className="min-w-0">{renderCardText(line)}</span>
                 </li>
               ))}
             </ol>
@@ -22153,7 +22176,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
             }`}
           >
             <p className="text-xs font-black tracking-[0.3em] opacity-80">{cutIn.top}</p>
-            <p className="mt-1 break-words text-2xl font-black">{cutIn.label}</p>
+            <p className="mt-1 break-words text-2xl font-black">{renderCardText(cutIn.label)}</p>
           </div>
         </div>
       )}
@@ -22209,7 +22232,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1.5"
                     >
                       <span className="min-w-0 flex-1 truncate">
                         {sideLabel(game, item.side)}「{item.sourceCard.name}」
-                        【{TRIGGER_LABELS[item.trigger]}】
+                        {triggerIcons([TRIGGER_LABELS[item.trigger]])}
                       </span>
                       <span
                         className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-black ${
