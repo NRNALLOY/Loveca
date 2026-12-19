@@ -17131,7 +17131,7 @@ function heartsText(hearts: number[]): string {
 }
 
 /** ステージのカードの幅（枠の幅・高さを基準）。ウェイト／アクティブで共通。 */
-const STAGE_CARD_WIDTH = "min(70cqw, 98cqh)";
+const STAGE_CARD_WIDTH = "min(70cqw, 71cqh)";
 
 function SoloCardTile({
   card,
