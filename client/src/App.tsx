@@ -20050,7 +20050,7 @@ function SoloPlay({
     // 文字はカードに重ねない。空き枠の中だけに位置ラベルを出す。
     const stageRow = (
       <div
-className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
+className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
         aria-label={`${SIDE_NAMES[side]}のステージ`}
       >
         {p.stage.map((m, area) => {
@@ -20404,7 +20404,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
     // 空き枠の中だけに小さなラベルを出す。
     const successColumn = (
       <div
-        className="flex w-[52px] shrink-0 flex-col gap-1 sm:w-[88px] lg:w-[124px]"
+        className="flex h-full min-w-0 flex-1 gap-1 lg:order-1 lg:h-auto lg:w-[124px] lg:flex-none lg:flex-col"
         aria-label={`${SIDE_NAMES[side]}の成功ライブ置き場（${p.success.length}/3枚）`}
       >
         {[0, 1, 2].map((i) => {
@@ -20445,17 +20445,17 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
     const pileNum = (n: number, name: string) => (
       <span className="flex shrink-0 flex-col items-center justify-center leading-none">
         <span className="text-xs font-black text-[var(--dim)] lg:text-sm">{name}</span>
-        <span className="font-display pile-num mt-1 text-[32px] sm:text-[48px] lg:text-[60px]">{n}</span>
+        <span className="font-display pile-num mt-0.5 text-[24px] sm:text-[40px] lg:mt-1 lg:text-[60px]">{n}</span>
       </span>
     );
     const pileColumn = (
-      <div className="flex w-[96px] shrink-0 flex-col gap-2 sm:w-[132px] lg:w-[176px]">
+      <div className="flex h-full min-w-0 flex-1 gap-2 lg:order-3 lg:h-auto lg:w-[176px] lg:flex-none lg:flex-col">
         <div
           data-deck-anchor={side}
           aria-label={`山札${p.deck.length}枚`}
           className="flex min-h-0 flex-1 items-center gap-1"
         >
-          <span className="relative block h-full min-w-0 flex-1 [container-type:size]">
+          <span className="relative mr-2 block h-full min-w-0 flex-1 [container-type:size] lg:mr-0">
             {[2, 1, 0].map((k) =>
               k === 0 || p.deck.length > k * 8 ? (
                 <img
@@ -20481,7 +20481,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
           className="flex min-h-0 flex-1 items-center gap-1"
           onClick={() => setListZone({ side, zone: "waiting" })}
         >
-          <span className="relative block h-full min-w-0 flex-1 [container-type:size]">
+          <span className="relative mr-2 block h-full min-w-0 flex-1 [container-type:size] lg:mr-0">
             {wTop.length === 0 ? (
               <span
                 aria-hidden="true"
@@ -20533,7 +20533,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
     );
 
     const summary = (
-      <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))] items-center gap-1 overflow-hidden px-0.5 text-[11px] leading-none [&_strong]:text-[22px] [&_strong]:leading-none">
+      <div className="grid grid-cols-[auto_repeat(5,minmax(0,1fr))] items-center gap-1 overflow-hidden px-0.5 text-[11px] leading-none [&_strong]:text-[16px] sm:[&_strong]:text-[22px] [&_strong]:leading-none">
         <h3
           className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-1 text-[11px] font-black leading-none ${
             isActor
@@ -20577,10 +20577,12 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
     );
 
     const stageWrap = mine ? (
-      <div className="flex min-h-0 gap-1.5">
-        {successColumn}
+      <div className="flex min-h-0 flex-col gap-1 lg:flex-row lg:gap-1.5">
         {stageRow}
-        {pileColumn}
+        <div className="flex h-[68px] shrink-0 gap-2 lg:contents">
+          {successColumn}
+          {pileColumn}
+        </div>
       </div>
     ) : (
       <div className="flex min-h-0 gap-1.5">
@@ -20606,7 +20608,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
                 ? "24px minmax(0, 1fr) minmax(54px, 22%)"
                 : "24px minmax(52px, 18%) minmax(0, 1fr) minmax(54px, 20%)"
             : mine
-              ? "34px minmax(40px, 13%) minmax(0, 1fr) minmax(40px, auto) minmax(96px, 22%)"
+              ? "30px minmax(44px, 14%) minmax(0, 1fr) minmax(30px, auto) minmax(92px, 22%)"
               : hideHand
                 ? "24px minmax(0, 1fr) minmax(46px, 19%)"
                 : "24px minmax(54px, 20%) minmax(0, 1fr) minmax(46px, 19%)",
@@ -22543,9 +22545,9 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
       {soloModeOf(game) !== "solo" && renderPlayer(game, 1)}
 
       {/* 中央バーは高さ固定。指示は1行、ハート集計とエール確認を添える。 */}
-      <div className="flex h-[58px] shrink-0 flex-col justify-center overflow-hidden border-y border-[var(--border)] px-2 py-1">
+      <div className="flex h-[42px] shrink-0 items-center gap-2 overflow-hidden border-y border-[var(--border)] px-2 py-1 sm:h-[58px]">
         <div
-          className="flex items-center gap-3 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [touch-action:pan-x_pan-y] [&::-webkit-scrollbar]:hidden"
+          className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto overflow-y-hidden sm:gap-3 [scrollbar-width:none] [touch-action:pan-x_pan-y] [&::-webkit-scrollbar]:hidden"
           aria-label={`${SIDE_NAMES[game.actor]}の所有ハート集計`}
         >
           {([0, 1] as Side[]).map((side) =>
@@ -22566,50 +22568,50 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1"
             .map((i) => (
               <span
                 key={i}
-                className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none"
+                className="shrink-0 whitespace-nowrap text-[22px] font-display leading-none sm:text-[30px]"
               >
                 {renderCardText(HEART_EMOJI[i] ?? "")}
                 {actorHearts.hearts[i]}
               </span>
             ))}
           {actorHearts.all > 0 && (
-            <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none">
+            <span className="shrink-0 whitespace-nowrap text-[22px] font-display leading-none sm:text-[30px]">
               {renderCardText("🌈")}
               {actorHearts.all}
             </span>
           )}
-          <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none text-[var(--text)]">
+          <span className="shrink-0 whitespace-nowrap text-[22px] font-display leading-none sm:text-[30px] text-[var(--text)]">
             {renderCardText("🗡️")}
             {bladeTotalOf(game, game.actor)}
           </span>
-          {(() => {
+          {actorPlayer.liveZone.length > 0 && (
+            <span className="shrink-0 whitespace-nowrap text-[22px] font-display leading-none sm:text-[30px] text-[var(--text)]">
+              ⭐{liveScoreOf(game, game.actor)}
+            </span>
+          )}
+        </div>
+        {(() => {
             const odds = liveOddsOf(game, game.actor);
             if (!odds) return null;
-            const pct = (v: number) => `${Math.round(v * 100)}`;
+            const pct = (v: number) => (v * 100).toFixed(2);
             const text = odds.decided
               ? odds.low >= 1 ? "成功確定" : "失敗確定"
-              : Math.round(odds.low * 100) === Math.round(odds.high * 100)
+              : pct(odds.low) === pct(odds.high)
                 ? `${pct(odds.low)}%`
                 : `${pct(odds.low)}〜${pct(odds.high)}%`;
             return (
               <span
-                className="ml-auto flex shrink-0 items-baseline gap-1.5 whitespace-nowrap rounded-full bg-[var(--surface2)] px-3 py-0.5"
+                className="flex shrink-0 items-baseline gap-1 whitespace-nowrap rounded-full bg-[var(--surface2)] px-2 py-0.5 sm:gap-1.5 sm:px-3"
                 aria-label={`ライブ成功率 ${text}（ブレード${odds.blades}枚で山札${odds.deck}枚から計算）`}
               >
-                <span className="text-[11px] font-black text-[var(--dim)]">ライブ成功率</span>
-                <span className="font-display text-[26px] leading-none text-[var(--gold)]">{text}</span>
+                <span className="text-[9px] font-black text-[var(--dim)] sm:text-[11px]">成功率</span>
+                <span className="font-display text-[15px] leading-none text-[var(--gold)] sm:text-[26px]">{text}</span>
                 {odds.incomplete && !odds.decided && (
                   <span className="text-[11px] font-black text-[var(--dim)]" title="自動で処理しきれない能力があり、その効果は数字に入っていません">※一部未反映</span>
                 )}
               </span>
             );
           })()}
-          {actorPlayer.liveZone.length > 0 && (
-            <span className="shrink-0 whitespace-nowrap text-[30px] font-display leading-none text-[var(--text)]">
-              ⭐{liveScoreOf(game, game.actor)}
-            </span>
-          )}
-        </div>
       </div>
 
       {renderPlayer(game, 0)}
