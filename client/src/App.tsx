@@ -3152,6 +3152,135 @@ function KeyCardPicker({
  * view = マイデッキのデッキ内容確認（編集ボタン付き、枚数変更なし）
  * edit = 編集中デッキ（枚数・メモは自動保存、デッキコード発行可）
  */
+// ---------------------------------------------------------------------------
+// 買う予定のカード（デッキごとの買い物リスト）
+// この端末のブラウザ（localStorage）に、デッキごと・カードごとの「買う枚数」を覚える。
+// ---------------------------------------------------------------------------
+
+const BUYLIST_KEY = "loveca-buylist-v1";
+type BuyList = Record<string, Record<string, number>>;
+
+function readBuyList(): BuyList {
+  try {
+    const raw = localStorage.getItem(BUYLIST_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === "object" ? (parsed as BuyList) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeBuyList(list: BuyList) {
+  try {
+    localStorage.setItem(BUYLIST_KEY, JSON.stringify(list));
+  } catch {
+    // 保存できなくても、開いている間は使える。
+  }
+}
+
+function BuyListSection({ deckId, entries }: { deckId: number; entries: DeckEntry[] }) {
+  const [list, setList] = useState<BuyList>(readBuyList);
+  const mine = list[String(deckId)] ?? {};
+  const setQty = (cardId: number, qty: number) => {
+    setList((prev) => {
+      const next: BuyList = { ...prev, [String(deckId)]: { ...(prev[String(deckId)] ?? {}) } };
+      const deck = next[String(deckId)]!;
+      if (qty <= 0) delete deck[String(cardId)];
+      else deck[String(cardId)] = qty;
+      if (Object.keys(deck).length === 0) delete next[String(deckId)];
+      writeBuyList(next);
+      return next;
+    });
+  };
+  // デッキから抜けたカードは表示しない（記録は残るので、戻すとまた出る）。
+  const rows = entries
+    .filter((e) => (mine[String(e.card.id)] ?? 0) > 0)
+    .map((e) => ({ ...e, buy: Math.min(mine[String(e.card.id)] ?? 0, e.count) }));
+  const addable = entries.filter((e) => (mine[String(e.card.id)] ?? 0) <= 0);
+  const total = rows.reduce((a, r) => a + r.buy, 0);
+  return (
+    <div className="border-t border-[var(--border)] pt-3">
+      <h3 className="font-black">
+        買う予定のカード
+        <span className="ml-2 text-sm text-[var(--dim)]">
+          {rows.length}種・{total}枚
+        </span>
+      </h3>
+      <p className="mt-1 text-xs text-[var(--dim)]">
+        このデッキのために、これから買うカードを覚えておけます。この端末のブラウザに保存されます。
+      </p>
+      {rows.length === 0 ? (
+        <p className="mt-2 text-sm text-[var(--dim)]">まだ入れていません。</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5">
+          {rows.map(({ card, count, buy }) => (
+            <li
+              key={card.id}
+              className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5"
+            >
+              <CardImage
+                size="small"
+                card={card}
+                alt={`${card.name}（${card.cardNumber}）`}
+                className={`shrink-0 bg-[var(--surface2)] object-contain ${card.kind === "ライブ" ? "h-10 w-14" : "h-14 w-10"}`}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-sm font-bold leading-tight">{card.name}</p>
+                <p className="text-xs text-[var(--dim)]">
+                  {card.cardNumber} ／ デッキに{count}枚
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-label={`${card.name}の買う枚数を減らす`}
+                  onClick={() => setQty(card.id, buy - 1)}
+                  className="h-9 w-9 rounded-full border border-[var(--border)] bg-[var(--surface2)] text-lg font-black"
+                >
+                  −
+                </button>
+                <span className="w-9 text-center text-lg font-black" aria-label={`${buy}枚買う`}>
+                  {buy}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`${card.name}の買う枚数を増やす`}
+                  disabled={buy >= count}
+                  onClick={() => setQty(card.id, buy + 1)}
+                  className="h-9 w-9 rounded-full border border-[var(--border)] bg-[var(--surface2)] text-lg font-black disabled:opacity-30"
+                >
+                  ＋
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {addable.length > 0 && (
+        <label className="mt-2 block text-sm font-bold">
+          <span className="sr-only">買う予定に追加するカード</span>
+          <select
+            aria-label="買う予定に追加するカード"
+            value=""
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              if (id) setQty(id, 1);
+            }}
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base sm:text-sm"
+          >
+            <option value="">＋ このデッキのカードから追加する</option>
+            {addable.map(({ card, count }) => (
+              <option key={card.id} value={card.id}>
+                {card.name}（{card.cardNumber}・{count}枚）
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
 function DeckPopupContent({
   mode,
   deckName,
@@ -3378,6 +3507,8 @@ function DeckPopupContent({
               </div>
             );
           })}
+
+          <BuyListSection deckId={deckId} entries={entries} />
 
           <div className="border-t border-[var(--border)] pt-3">
             <h3 className="font-black">デッキコード（ブシナビ連携）</h3>
