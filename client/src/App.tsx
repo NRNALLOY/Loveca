@@ -18179,6 +18179,28 @@ function SoloPlay({
     while (historyRef.current.length > base) undo();
   }, [undo]);
 
+  // 【登場】能力の処理中の「登場を取り消す」: そのメンバーが登場する前の盤面まで戻す
+  // （支払ったエネルギーも手札も元どおり）。戻る履歴を新しい方からさかのぼって探す。
+  const enterCancelIndex = (g: SoloGame): number | null => {
+    const r = g.activeResolution;
+    if (!r || r.trigger !== "enter") return null;
+    const onStage = (s: SoloGame) => s.players[r.side].stage.some((m) => m?.uid === r.sourceUid);
+    const list = historyRef.current;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const snap = list[i];
+      if (snap && !onStage(snap)) return i;
+    }
+    return null;
+  };
+  const cancelEnter = useCallback(() => {
+    const g = gameRef.current;
+    if (!g) return;
+    const index = enterCancelIndex(g);
+    if (index === null) return;
+    while (historyRef.current.length > index) undo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [undo]);
+
   // メンバーが登場したら、そのカードを小さく弾ませて「登場」と表示する。
   const [enterFx, setEnterFx] = useState<ReadonlySet<number>>(new Set());
   const enterFxTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -18485,6 +18507,16 @@ function SoloPlay({
               onClick={cancelActivation}
             >
               起動をやめる
+            </button>
+          )}
+          {enterCancelIndex(g) !== null && (
+            <button
+              type="button"
+              aria-label="登場を取り消す（メンバーを手札に戻し、支払ったエネルギーも元に戻ります）"
+              className={`${chipClass} border border-[var(--bad)] text-[var(--bad)]`}
+              onClick={cancelEnter}
+            >
+              登場を取り消す
             </button>
           )}
         </div>
@@ -19146,6 +19178,16 @@ function SoloPlay({
                     onClick={cancelActivation}
                   >
                     やめる
+                  </button>
+                )}
+                {enterCancelIndex(g) !== null && (
+                  <button
+                    type="button"
+                    aria-label="登場を取り消す（メンバーを手札に戻し、支払ったエネルギーも元に戻ります）"
+                    className="min-h-0 rounded-full border border-[var(--bad)] bg-[var(--surface)] px-3 py-1.5 text-xs font-black text-[var(--bad)]"
+                    onClick={cancelEnter}
+                  >
+                    登場を取り消す
                   </button>
                 )}
                 <button
