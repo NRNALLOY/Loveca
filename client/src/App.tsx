@@ -17779,6 +17779,7 @@ function SoloPlay({
   state,
   deckId,
   onOpenCard,
+  onOpenCardPopup,
   onSyncCatalog,
   syncing,
   onGameActiveChange,
@@ -17786,6 +17787,8 @@ function SoloPlay({
   state: State;
   deckId: number | null;
   onOpenCard: (id: number) => void;
+  /** 広い画面でも必ずポップアップで詳細を出す（大きく開いたログから使う）。 */
+  onOpenCardPopup: (id: number) => void;
   onSyncCatalog: () => void;
   syncing: boolean;
   onGameActiveChange?: (active: boolean) => void;
@@ -22556,7 +22559,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             deckName={game.players[0].deckName}
             zones={zonesNow}
             renderThumb={renderLogThumb}
-            onOpenCard={onOpenCard}
+            onOpenCard={onOpenCardPopup}
             onClose={() => setShowLog(false)}
           />
         ) : (
@@ -22610,7 +22613,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       >
         <section
           aria-label="カード情報"
-          className="shrink-0 border-b border-[var(--border)] bg-[var(--surface)] p-3 text-left"
+          className="flex h-[42%] min-h-[220px] shrink-0 flex-col border-b border-[var(--border)] bg-[var(--surface)] p-3 text-left"
         >
           <p className="en-label mb-1">CARD DATA</p>
           {(() => {
@@ -22627,24 +22630,25 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                 type="button"
                 onClick={() => onOpenCard(card.id)}
                 aria-label={`${card.name}の詳しい効果を見る`}
-                className="flex w-full min-w-0 items-start gap-3 text-left"
+                className="flex min-h-0 w-full min-w-0 flex-1 items-start gap-3 text-left"
               >
-                <span className="lcorner block shrink-0">
+                <span className="lcorner block h-full max-h-[300px] shrink-0">
                   <CardImage
                     card={card}
                     alt=""
                     size="small"
                     inspectOnHover={false}
-                    className="h-[104px] w-[74px] rounded-md object-cover"
+                    className="h-full w-auto max-w-[180px] rounded-md object-contain"
+                    style={{ aspectRatio: "5 / 7" }}
                   />
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-black">{card.name}</span>
+                <span className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+                  <span className="block text-base font-black leading-snug">{card.name}</span>
                   <span className="block text-[11px] text-[var(--dim)]">{card.cardNumber}</span>
-                  <span className="mt-1 line-clamp-3 text-xs leading-relaxed">
+                  <span className="mt-1 min-h-0 flex-1 overflow-y-auto text-[13px] leading-relaxed">
                     {renderCardText(card.text || "（効果なし）")}
                   </span>
-                  <span className="mt-0.5 block text-[11px] font-bold text-[var(--cyan)]">
+                  <span className="mt-1 block shrink-0 text-[11px] font-bold text-[var(--cyan)]">
                     押すと詳しく見る ›
                   </span>
                 </span>
@@ -22811,7 +22815,7 @@ export function App() {
   const migrationBlocked = migrationState !== "done";
   const [deckPopupOpen, setDeckPopupOpen] = useState(false);
   const [viewDeckId, setViewDeckId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<{ id: number; canEdit: boolean; siblings?: number[] } | null>(null);
+  const [detail, setDetail] = useState<{ id: number; canEdit: boolean; siblings?: number[]; popup?: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -23492,6 +23496,10 @@ export function App() {
             state={data}
             deckId={editingDeck?.id ?? null}
             onOpenCard={(id) => openCard(id, false)}
+            onOpenCardPopup={(id) => {
+              setInspectCardId(id);
+              setDetail({ id, canEdit: false, popup: true });
+            }}
             onSyncCatalog={() => sync.mutate()}
             syncing={sync.isPending}
             onGameActiveChange={setSoloGameActive}
@@ -23537,7 +23545,7 @@ export function App() {
     </nav>
   );
 
-  const detailModal = detail !== null && (!wideScreen || tab === "catalog" || deckPopupOpen || viewDeckId !== null) && (
+  const detailModal = detail !== null && (detail.popup || !wideScreen || tab === "catalog" || deckPopupOpen || viewDeckId !== null) && (
     <CardDetailModal
       cardId={detail.id}
       deckCounts={deckCounts}

@@ -12,6 +12,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import type { LogCardRef, LogMove, LogZone, SoloLogEvent } from "./soloLogData";
 
 type ThumbRef = { id: number; name: string; cardNumber: string };
@@ -390,31 +391,52 @@ function TurnStats({ t }: { t: TurnModel }) {
   );
 }
 
-function RowView({
+/**
+ * 能力は「〇〇の【登場】を使った」ことが分かる1行にたたむ。
+ * 手順（01・02…）とリンクは「手順を見る」で開く。大きく開く画面では最初から開く。
+ */
+function AbilityRowView({
   row,
   renderThumb,
   activeLink,
   onLink,
   big,
+  thumbClass,
+  smallThumb,
+  startOpen,
 }: {
-  row: Row;
+  row: AbilityRow;
   renderThumb: RenderThumb;
   activeLink: string | null;
   onLink: (link: LogLink, anchor: HTMLElement) => void;
   big: boolean;
+  thumbClass: string;
+  smallThumb: string;
+  startOpen: boolean;
 }) {
-  const thumbClass = big ? "h-14 w-10 shrink-0 rounded-sm object-cover" : "h-11 w-8 shrink-0 rounded-sm object-cover";
-  const smallThumb = "h-8 w-6 shrink-0 rounded-sm object-cover";
-  if (row.type === "ability") {
-    return (
-      <div className="border border-[var(--lg-line)] bg-white p-2">
-        <div className="flex items-start gap-2">
-          {renderThumb(row.card, thumbClass)}
-          <div className="min-w-0 flex-1">
-            <p className="flex flex-wrap items-center gap-1.5 text-sm font-black">
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <div className="border border-[var(--lg-line)] bg-white p-2">
+      <div className="flex items-start gap-2">
+        {renderThumb(row.card, thumbClass)}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <p className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-sm font-black">
               <span className="bg-[var(--lg-pink)] px-1.5 py-px text-[11px] text-white">{row.trigger}</span>
-              <span className="min-w-0 break-words">{row.card.name} の能力</span>
+              <span className="min-w-0 break-words">{row.card.name} の能力を使用</span>
             </p>
+            {row.steps.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+                className="min-h-[32px] shrink-0 border border-[var(--lg-line)] bg-white px-2 text-[11px] font-black text-[var(--lg-cyan-ink)]"
+              >
+                {open ? "閉じる ⌃" : "手順を見る ›"}
+              </button>
+            )}
+          </div>
+          {open && (
             <ol className="mt-1 space-y-1">
               {row.steps.map((step, i) => (
                 <li key={step.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-snug">
@@ -433,9 +455,43 @@ function RowView({
                 </li>
               ))}
             </ol>
-          </div>
+          )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function RowView({
+  row,
+  renderThumb,
+  activeLink,
+  onLink,
+  big,
+  abilityOpen,
+}: {
+  row: Row;
+  renderThumb: RenderThumb;
+  activeLink: string | null;
+  onLink: (link: LogLink, anchor: HTMLElement) => void;
+  big: boolean;
+  /** true なら能力の手順を最初から開いて出す（大きく開く画面）。 */
+  abilityOpen?: boolean;
+}) {
+  const thumbClass = big ? "h-14 w-10 shrink-0 rounded-sm object-cover" : "h-11 w-8 shrink-0 rounded-sm object-cover";
+  const smallThumb = "h-8 w-6 shrink-0 rounded-sm object-cover";
+  if (row.type === "ability") {
+    return (
+      <AbilityRowView
+        row={row}
+        renderThumb={renderThumb}
+        activeLink={activeLink}
+        onLink={onLink}
+        big={big}
+        thumbClass={thumbClass}
+        smallThumb={smallThumb}
+        startOpen={!!abilityOpen}
+      />
     );
   }
   if (row.success || row.failure) {
@@ -512,6 +568,7 @@ export function TurnBlock({
   activeLink,
   onLink,
   big = false,
+  abilityOpen = false,
   setupOpen,
   onToggleSetup,
   isCurrent,
@@ -521,6 +578,7 @@ export function TurnBlock({
   activeLink: string | null;
   onLink: (link: LogLink, anchor: HTMLElement) => void;
   big?: boolean;
+  abilityOpen?: boolean;
   setupOpen?: boolean;
   onToggleSetup?: () => void;
   isCurrent?: boolean;
@@ -589,12 +647,12 @@ export function TurnBlock({
       )}
       <PhaseSection phase="main" rows={t.main}>
         {t.main.map((row) => (
-          <RowView key={row.key} row={row} renderThumb={renderThumb} activeLink={activeLink} onLink={onLink} big={big} />
+          <RowView key={row.key} row={row} renderThumb={renderThumb} activeLink={activeLink} onLink={onLink} big={big} abilityOpen={abilityOpen} />
         ))}
       </PhaseSection>
       <PhaseSection phase="live" rows={t.live}>
         {t.live.map((row) => (
-          <RowView key={row.key} row={row} renderThumb={renderThumb} activeLink={activeLink} onLink={onLink} big={big} />
+          <RowView key={row.key} row={row} renderThumb={renderThumb} activeLink={activeLink} onLink={onLink} big={big} abilityOpen={abilityOpen} />
         ))}
       </PhaseSection>
     </section>
@@ -838,12 +896,14 @@ export function LogFullView({
     el?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
   const highlight = new Set(side?.link?.cards.map((c) => c.uid) ?? []);
-  return (
+  // 盤面の入れ物の中に置くと、上のヘッダーや右のパネルが重なって「盤面に戻る」が
+  // 隠れてしまうため、画面いちばん上（body の直下）に出す。
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="ログを大きく表示"
-      className={`${LOG_THEME_CLASS} fixed inset-0 z-50 flex flex-col bg-[var(--lg-bg)] text-[var(--lg-ink)]`}
+      className={`${LOG_THEME_CLASS} fixed inset-0 z-[45] flex flex-col bg-[var(--lg-bg)] text-[var(--lg-ink)]`}
     >
       <header className="flex shrink-0 items-center gap-3 border-b border-[var(--lg-line)] bg-white px-5 py-2.5">
         <h2 className="text-2xl font-black" style={FONT_DISPLAY}>
@@ -963,6 +1023,7 @@ export function LogFullView({
                 activeLink={side?.link?.key ?? null}
                 onLink={(link) => setSide((cur) => (cur?.link?.key === link.key ? null : { link, tab: "link" }))}
                 big
+                abilityOpen
                 setupOpen={setupOpen}
                 onToggleSetup={() => setSetupOpen((v) => !v)}
                 isCurrent={t.turn === currentTurn}
@@ -1021,7 +1082,8 @@ export function LogFullView({
           </aside>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
