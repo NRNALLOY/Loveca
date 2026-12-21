@@ -2723,12 +2723,15 @@ function DeckGauge({ stats }: { stats: DeckStats }) {
  * 色・ALL・無色はアイコンの個数（青2のカードは2個）で数える。
  * 非ブレードだけはアイコンなしのカード枚数。
  */
-function BladeHeartCounts({
+/**
+ * ブレードハート内訳のチップ1行（デッキ詳細と、一人回しの山札一覧で共用）。
+ */
+function BladeHeartChipRow({
   entries,
-  stats,
+  scope = "デッキ内",
 }: {
-  entries: DeckEntry[];
-  stats: DeckStats;
+  entries: Array<{ card: Card; count: number }>;
+  scope?: string;
 }) {
   const colorCounts = HEART_COLORS.map(() => 0);
   let orange = 0;
@@ -2793,12 +2796,10 @@ function BladeHeartCounts({
     { label: "無色", count: colorCounts[0] ?? 0, unit: "個", option: bladeHeartOption("無") },
     { label: "非ブレード", count: none, unit: "枚" },
   ];
-  const maxCurve = Math.max(1, ...stats.costCurve.map((b) => b.count));
   return (
-    <div className="border-t border-[var(--border)] pt-2.5">
       <div
         className="flex flex-wrap items-center gap-1.5"
-        aria-label={`デッキ内のブレードハート内訳（メンバーとライブ${total}枚、色・ALL・無色はアイコンの個数、非ブレードは枚数）`}
+        aria-label={`${scope}のブレードハート内訳（メンバーとライブ${total}枚、色・ALL・無色はアイコンの個数、非ブレードは枚数）`}
       >
         <span className="text-xs font-black">
           ブレードハート
@@ -2820,6 +2821,20 @@ function BladeHeartCounts({
           </span>
         ))}
       </div>
+  );
+}
+
+function BladeHeartCounts({
+  entries,
+  stats,
+}: {
+  entries: DeckEntry[];
+  stats: DeckStats;
+}) {
+  const maxCurve = Math.max(1, ...stats.costCurve.map((b) => b.count));
+  return (
+    <div className="border-t border-[var(--border)] pt-2.5">
+      <BladeHeartChipRow entries={entries} />
       <div className="mt-3 w-full">
         <p className="text-xs font-black">コストカーブ</p>
         <div className="mt-1.5 grid w-full grid-cols-6 gap-2 sm:gap-3">
@@ -22741,6 +22756,15 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               ? "エールで公開されたカードです。タップすると大きく確認できます。"
               : "タップするとカードを確認できます。回収などの移動は「効果処理」ONのときだけ行えます。"}
           </p>
+          {listZone.zone === "deck" && list.length > 0 && (
+            // 山札に残っているカードのブレードハート内訳（エールの見込みの目安）。
+            <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <BladeHeartChipRow
+                scope="山札"
+                entries={list.map((c) => ({ card: c.card, count: 1 }))}
+              />
+            </div>
+          )}
           <SoloCardPager
             label={zoneLabel}
             items={list.map((c) => (
@@ -24016,15 +24040,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     en: string;
     items: Array<{ label: string; run: () => void }>;
   }> = [
-    {
-      title: "見る",
-      en: "VIEW",
-      items: [
-        { label: `山札の中身（${me.deck.length}枚）`, run: () => setListZone({ side: 0, zone: "deck" }) },
-        { label: `控え室（${me.waiting.length}枚）`, run: () => setListZone({ side: 0, zone: "waiting" }) },
-        { label: `成功したライブ（${me.success.length}枚）`, run: () => setListZone({ side: 0, zone: "success" }) },
-      ],
-    },
     {
       title: "進め方",
       en: "GAME",
