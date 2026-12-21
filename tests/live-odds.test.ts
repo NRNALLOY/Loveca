@@ -36,11 +36,16 @@ describe("ライブ成功率", () => {
     p.deck = ["赤1", "赤1", "-", "-"].map((bh) => play(makeCard({ bladeHeart: bh })));
     expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(1 / 6, 6);
   });
-  test("手札は未知として山札と一緒に母数に入れる", () => {
+  test("手札は母数に入れず、山札だけから計算する", () => {
     const g = setup(["赤1", "-"], 1, [0, 0, 1, 0, 0, 0, 0]);
-    g.players[0].hand = [play(makeCard({ bladeHeart: "赤1" })), play(makeCard({ bladeHeart: "-" }))];
-    // 母数4枚のうち赤1は2枚、1枚めくる → 1/2
+    g.players[0].hand = [play(makeCard({ bladeHeart: "赤1" })), play(makeCard({ bladeHeart: "赤1" }))];
+    // 山札2枚のうち赤1は1枚、1枚めくる → 1/2（手札の赤は数えない）
     expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(1 / 2, 6);
+  });
+  test("山札40枚に赤4枚・ブレード3・赤1必要 → 1 - C(36,3)/C(40,3)", () => {
+    const g = setup([...Array(4).fill("赤1"), ...Array(36).fill("-")], 3, [0, 0, 1, 0, 0, 0, 0]);
+    g.players[0].hand = Array.from({ length: 6 }, (_, i) => play(makeCard({ bladeHeart: i < 4 ? "赤1" : "-" })));
+    expect(engine.liveOddsOf(g, 0)!.low).toBeCloseTo(1 - 7140 / 9880, 9);
   });
   test("ライブカードが無ければ表示しない", () => {
     const g = makeGame();

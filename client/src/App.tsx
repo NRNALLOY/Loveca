@@ -5667,8 +5667,8 @@ function successChance(
   const required = requiredHeartsOf(g, side);
   const baseHearts = owned.hearts.map((n, i) => n + (extraHearts[i] ?? 0));
   const baseAll = owned.all + extraAll;
-  // 手札の中身は知らないものとして、山札＋手札を母数にする。
-  const population = [...p.deck, ...p.hand];
+  // エールは山札からめくるので、山札だけを母数にする（手札は自分で見えているため入れない）。
+  const population = [...p.deck];
   const n = Math.min(population.length, bladeTotalOf(g, side) + extraBlades);
   const reqColors = [1, 2, 3, 4, 5, 6].map((i) => required[i] ?? 0);
   const reqTotal = required.reduce((a, b) => a + b, 0);
@@ -5864,7 +5864,7 @@ function computeLiveOdds(g0: SoloGame, side: Side): LiveOdds | null {
   }
   const low = Math.min(...values);
   const high = Math.max(...values);
-  return { low, high, decided: false, blades, deck: p.deck.length + p.hand.length, incomplete };
+  return { low, high, decided: false, blades, deck: p.deck.length, incomplete };
 }
 
 /**
