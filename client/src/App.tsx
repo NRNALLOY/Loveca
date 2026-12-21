@@ -17875,8 +17875,6 @@ function SoloPlay({
   const [showLog, setShowLog] = useState(false);
   // 「︙メニュー」（PCは下に開く小窓、スマホは下から出てくる画面）。
   const [menuOpen, setMenuOpen] = useState(false);
-  // 「盤面を設定して成功確率を出す」は準備中（あとで追加）。
-  const [probaSoon, setProbaSoon] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resolutionSelection, setResolutionSelection] = useState<number[]>([]);
   const [resolutionHidden, setResolutionHidden] = useState(false);
@@ -22252,11 +22250,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       ],
     },
     {
-      title: "ツール",
-      en: "TOOL",
-      items: [{ label: "盤面を設定して成功確率を出す", run: () => setProbaSoon(true) }],
-    },
-    {
       title: "進め方",
       en: "GAME",
       items: [
@@ -22265,8 +22258,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       ],
     },
   ];
-  // ライブ成功確率（今はパフォーマンス中だけ、エールの結果から計算した値を出す。
-  // 盤面を設定して計算する機能は、あとでこの場所に数字を出す）。
+  // ライブ成功確率（今はパフォーマンス中だけ、エールの結果から計算した値を出す）。
   const odds = liveOddsOf(game, game.actor);
   const oddsText = !odds
     ? null
@@ -22324,25 +22316,15 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <div className={compact ? "min-w-0 flex-1" : ""}>
         <p className="flex items-center gap-1.5 text-xs font-black">
           ライブ成功確率
-          {!oddsText && <span className="bg-[var(--surface2)] px-1 py-px text-[10px] text-[var(--dim)]">あとで追加</span>}
         </p>
         <p className="flex min-w-0 items-baseline gap-2">
           <span className={`font-orb ${compact ? "text-lg" : "text-2xl"}`}>{oddsText ?? "--%"}</span>
-          {!compact && !oddsText && <span className="text-[11px] text-[var(--dim)]">盤面を設定すると表示</span>}
           {odds?.incomplete && !odds.decided && (
             <span className="text-[10px] font-black text-[var(--dim)]" title="自動で処理しきれない能力があり、その効果は数字に入っていません">※一部未反映</span>
           )}
         </p>
         {heartsLine}
-        {probaSoon && <p className="text-[11px] font-bold text-[var(--accent)]" role="status">準備中です</p>}
       </div>
-      <button
-        type="button"
-        className={`cut shrink-0 bg-[var(--cyan-ink)] font-black text-white ${compact ? "min-h-11 px-3 text-xs" : "min-h-11 w-full px-3 text-sm"}`}
-        onClick={() => setProbaSoon(true)}
-      >
-        盤面を設定して計算 ›
-      </button>
     </section>
   );
 
