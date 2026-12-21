@@ -1500,26 +1500,42 @@ function stripDeckLogHtml(messages: unknown): string[] {
     .filter(Boolean);
 }
 
+// The app runs entirely in the browser, and Deck Log does not allow
+// cross-site requests, so calls go through a small Cloudflare Worker relay
+// (source: relay/decklog-relay.js) that forwards only whitelisted Deck Log
+// API paths. The relay sets Referer/User-Agent itself (browsers can't).
+// Set this to the relay's URL (no trailing slash), e.g.
+// "https://loveca-decklog.example.workers.dev".
+export const DECKLOG_RELAY = "https://loveca-decklog.ryo627longmp.workers.dev";
+
 async function deckLogPost(
   path: string,
   payload: Record<string, unknown>,
-  referer: string,
+  _referer: string,
 ): Promise<Record<string, unknown>> {
+  if (!DECKLOG_RELAY) {
+    throw new Error(
+      "デッキログへの中継係がまだ設定されていないため、デッキログに接続できません。",
+    );
+  }
   let res: Response;
   try {
-    res = await fetch(`${DECKLOG_BASE}${path}`, {
+    // text/plain keeps this a "simple" request (no CORS preflight round trip);
+    // the relay forwards the body to Deck Log as JSON.
+    res = await fetch(`${DECKLOG_RELAY}${path}`, {
       method: "POST",
       signal: AbortSignal.timeout(60000),
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": UA,
-        Referer: referer,
-      },
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
       body: JSON.stringify(payload),
     });
   } catch {
     throw new Error(
       "デッキログに接続できませんでした。時間をおいて再度お試しください。",
+    );
+  }
+  if (res.status === 403 || res.status === 404 || res.status === 405) {
+    throw new Error(
+      `デッキログへの中継係がこの問い合わせを受け付けませんでした（${res.status}）。`,
     );
   }
   if (!res.ok) {

@@ -306,3 +306,9 @@
 - **テキスト見切れ**: 能力解決シート（renderResolution の3形態）で、スクロール位置が残ると効果テキストの1行目が固定ヘッダー裏に潜って切れた。シートのスクロールコンテナに `key`（pendingId＋stepIndex）を付け、解決／ステップごとに先頭から再表示。あわせて効果テキスト箱の上余白（pt-3.5）・下余白（pb-3）・行高（leading-[1.95]）・ヘッダーとの間隔（mt-2）と境界線を追加し、`scroll-pt-16` と overscroll-behavior: contain を付与。
 - **メイン終了ボタンの移動**: メインフェイズの操作一式（指示文・任意コスト切替・やめる・メイン終了）を中央バーから手番プレイヤーの手札直上の36px行へ移動（renderMainActions を renderPlayer 内で描画し、中央バー側は盤面に出る場合 null を返す）。行の高さはステージ行（1fr）から差し引き、盤面の外枠・手札行・セット行のサイズは不変。対戦用では相手の手番時に相手の手札上に表示。
 - **下に置く効果の不具合（再現→修正）**: 再現テスト `tests/under-placement.test.ts` を追加。小泉花陽 PL!-pb2-017（控え室4枚を下に置く）・渡辺 曜 PL!S-bp7-005（ほかのメンバーの下に置く）・下×n の元データ・離脱時の行き先（下カード→控え室／下エネルギー→エネルギーデッキ）は既存実装が正しいことをテストで確認。本体の不具合は高海千歌 PL!S-pb2-001 の【自動】「ライブ置き場から控え室に置かれるたび下に置いてもよい」が、ターン終了時（finishTurn）に残りライブが控え室へ移る経路では発火しなかったこと（記録だけで `liveZoneLiveToWaiting` イベントを発火していなかった。必要ハート不足で失敗した経路では発火していた）。finishTurn でライブ種別の残りライブについて同イベントを発火するよう修正し、両サイド分・非Aqours では誘発しないこと・辞退時は控え室に残ることをテストで検証。全230テスト通過。
+
+## Deck Log relay (Cloudflare Worker) — 2026-12-21
+- The app runs in the browser only, and Deck Log does not allow cross-site requests, so Deck Log calls go through a Cloudflare Worker relay: `relay/decklog-relay.js` (pasted by hand into the Cloudflare dashboard; no keys/passwords involved).
+- Relay URL: `https://loveca-decklog.ryo627longmp.workers.dev` (`DECKLOG_RELAY` in `server/src/actions.ts`).
+- The relay only forwards allowed origins (nrnalloy.github.io, localhost:4173) and whitelisted paths. Step 1: `POST /system/app/api/view/{CODE}` only. Step 2 (todo): add check/create/publish to `ROUTES` in the relay and re-paste it in Cloudflare.
+- The app sends the body as `text/plain` to avoid a CORS preflight; the relay forwards it as JSON and sets Referer/User-Agent itself.
