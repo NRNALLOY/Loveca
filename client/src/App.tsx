@@ -19814,7 +19814,7 @@ function SoloPlay({
         className={`flex h-full min-h-0 [container-type:inline-size] ${
           wideScreen
             ? "overflow-hidden [--hw:min(calc((150cqw-42px)/8),9rem)] lg:[--hw:min(calc((100cqw-42px)/7),11rem)]"
-            : "gap-1.5 overflow-x-auto overflow-y-hidden [--hw:86px] [scrollbar-width:none]"
+            : "overflow-hidden [--hw:min(86px,calc(100cqw/4))]"
         }`}
         aria-label={`${SIDE_NAMES[side]}の手札${p.hand.length}枚`}
       >
@@ -19830,16 +19830,17 @@ function SoloPlay({
               style={{
                 width: "var(--hw)",
                 marginLeft:
-                  handIndex === 0 || !wideScreen
+                  // 枚数が多いときは左のカードに重ねて、全部を画面の幅に収める。
+                  handIndex === 0
                     ? 0
-                    : `min(10px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
+                    : `min(${wideScreen ? 10 : 6}px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${p.hand.length - 1}))`,
               }}
               className={`relative h-full shrink-0 [container-type:size] hover:z-20 ${
                 isPlaying || (selecting && selected.has(c.uid)) ? "z-20" : ""
               }`}
             >
-              {/* 左上にコストを黒い小さな四角で表示（ライブは L）。 */}
-              <span
+              {/* 左上にコストを黒い小さな四角で表示（ライブは L）。スマホでは出さない。 */}
+              {wideScreen && <span
                 aria-hidden="true"
                 className="font-orb pointer-events-none absolute z-10 flex h-5 min-w-5 items-center justify-center bg-[var(--ink)] px-1 text-[11px] leading-none text-white"
                 style={{
@@ -19848,7 +19849,7 @@ function SoloPlay({
                 }}
               >
                 {c.card.kind === "ライブ" ? "L" : c.card.kind === "エネルギー" ? "E" : (c.card.cost ?? "")}
-              </span>
+              </span>}
               <SoloCardTile
                 fill
                 onLongPress={() => onOpenCard(c.card.id)}
@@ -19900,7 +19901,7 @@ function SoloPlay({
                 }}
               />
               {effectIcon(c.uid, c.card, "hand")}
-              {selecting && (
+              {(selecting || isPlaying || (liveSetting && liveTap === `hand-${c.uid}`)) && (
                 <button
                   type="button"
                   aria-label={`手札の${c.card.name}の詳細を見る`}
@@ -20493,12 +20494,55 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           aria-label={`${SIDE_NAMES[side]}の盤面`}
           className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+124px)]"
         >
+          {/* いちばん上の段: 左に成功ライブ置き場、右に成功確率とハート・ブレードの集計。 */}
+          <div className="flex min-h-0 gap-1.5" style={{ flex: "0 0 14%" }}>
+            <section
+              aria-label={`成功ライブ置き場 ${p.success.length}/3`}
+              className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 border border-[var(--border)] bg-white/80 px-1.5 py-1"
+            >
+              <button
+                type="button"
+                aria-label={`成功ライブ${p.success.length}枚を見る`}
+                onClick={() => setListZone({ side, zone: "success" })}
+                className="flex min-h-0 shrink-0 items-center gap-1.5 text-left text-xs font-black leading-none"
+              >
+                成功ライブ
+                <Diamonds filled={p.success.length} total={3} size={10} />
+                <span className="font-orb">{p.success.length}/3</span>
+                <span aria-hidden="true" className="ml-auto text-[var(--dim)]">›</span>
+              </button>
+              <div className="grid min-h-0 flex-1 grid-cols-3 gap-1">
+                {[0, 1, 2].map((i) => {
+                  const won = p.success[i];
+                  return (
+                    <div key={i} className="relative min-h-0 min-w-0 [container-type:size]">
+                      {won ? (
+                        <SoloCardTile
+                          fill
+                          landscape
+                          card={won.card}
+                          label={`成功ライブの${won.card.name}`}
+                          onClick={() => setListZone({ side, zone: "success" })}
+                        />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-1/2 top-1/2 block aspect-[7/5] -translate-x-1/2 -translate-y-1/2 border border-dashed border-[var(--border)] bg-white/55"
+                          style={{ width: "min(100cqw, 140cqh)" }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+            <div className="flex min-h-0 min-w-0 flex-1 [&>section]:min-w-0 [&>section]:flex-1">{probaPanel(true)}</div>
+          </div>
           <p className="flex items-baseline gap-2 leading-none">
             <span className="en-label">LIVE ZONE</span>
             <span className="text-xs font-black">ライブカード置き場</span>
           </p>
           <div className="min-h-0" style={{ flex: "0 0 13%" }}>{setRow}</div>
-          {probaPanel(true)}
           <div className="min-h-0 flex-1">{stageRow}</div>
           <div className="flex shrink-0 items-stretch gap-1.5">
             <button
@@ -20528,7 +20572,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           </div>
           <p className="shrink-0 text-xs font-black">
             手札 <span className="font-orb">{p.hand.length}</span>
-            <span className="ml-2 font-bold text-[var(--dim)]">選んでエリアをタッチ ・ 長押しで詳細</span>
+            <span className="ml-2 font-bold text-[var(--dim)]">選んでエリアをタッチ ・ 選んだカードの「詳細」で確認</span>
           </p>
           <div className="min-h-0" style={{ flex: "0 0 19%" }}>{handRow}</div>
         </section>
@@ -22353,7 +22397,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
   const probaPanel = (compact: boolean) => (
     <section
       aria-label="ライブ成功確率"
-      className={`border-2 border-dashed border-[var(--cyan)] bg-white/80 ${compact ? "flex items-center gap-2 px-2 py-1.5" : "flex flex-col gap-1.5 p-3"}`}
+      className={`border-2 border-dashed border-[var(--cyan)] bg-white/80 ${compact ? "flex min-h-0 items-center gap-2 overflow-hidden px-2 py-1" : "flex flex-col gap-1.5 p-3"}`}
     >
       <div className={compact ? "min-w-0 flex-1" : ""}>
         <p className="flex items-center gap-1.5 text-xs font-black">
@@ -22377,11 +22421,16 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       {/* 上のバー: ターン・フェイズ／ライブ成功の数／メニュー・終了（PCは横幅いっぱい）。 */}
       <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] pl-3 pr-2 lg:h-16 lg:gap-3 lg:pl-6 lg:pr-4">
         <p className="flex shrink-0 items-baseline gap-2">
-          <span className="font-orb text-2xl lg:text-3xl">T{game.turn}</span>
           {wideScreen ? (
-            <span className="en-label">// {phaseEn}</span>
+            <>
+              <span className="font-orb text-2xl lg:text-3xl">T{game.turn}</span>
+              <span className="en-label">// {phaseEn}</span>
+            </>
           ) : (
-            <span className="cut bg-[var(--ink)] px-2.5 py-1 text-xs font-black text-white">{phaseShort}</span>
+            // スマホ: 「ターン◯」だけ。フェイズの表示は省いて詰める。
+            <span className="text-lg font-black">
+              ターン<span className="font-orb ml-0.5 text-2xl">{game.turn}</span>
+            </span>
           )}
         </p>
         {wideScreen && (
@@ -22401,11 +22450,14 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         )}
         {wideScreen && <EqualizerMark />}
         <span className="flex-1" />
-        <p className="flex shrink-0 items-center gap-2" aria-label={`ライブ成功 ${me.success.length}/3`}>
-          {wideScreen && <span className="en-label">LIVE SUCCESS</span>}
-          <Diamonds filled={me.success.length} total={3} size={wideScreen ? 20 : 14} />
-          <span className="font-orb text-sm lg:text-xl">{me.success.length}/3</span>
-        </p>
+        {/* スマホは盤面の左上に成功ライブ置き場を出すので、ヘッダーには出さない。 */}
+        {wideScreen && (
+          <p className="flex shrink-0 items-center gap-2" aria-label={`ライブ成功 ${me.success.length}/3`}>
+            <span className="en-label">LIVE SUCCESS</span>
+            <Diamonds filled={me.success.length} total={3} size={20} />
+            <span className="font-orb text-sm lg:text-xl">{me.success.length}/3</span>
+          </p>
+        )}
         {game.bladeHeartMissing && (
           <button
             type="button"
@@ -22496,21 +22548,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           </button>
         )}
       </header>
-      {!wideScreen && (
-        <ol aria-label="フェイズ" className="grid shrink-0 grid-cols-5 gap-px border-b border-[var(--border)] bg-[var(--surface)] px-2 py-1">
-          {SOLO_PHASES.map((name, i) => (
-            <li
-              key={name}
-              aria-current={i === phaseIndex ? "step" : undefined}
-              className={`py-0.5 text-center text-[10px] font-black ${
-                i === phaseIndex ? "bg-[var(--ink)] text-white" : "bg-[var(--surface2)] text-[var(--dim)]"
-              }`}
-            >
-              {name}
-            </li>
-          ))}
-        </ol>
-      )}
       {menuOpen && !wideScreen && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/40" onClick={() => setMenuOpen(false)}>
           <section

@@ -1117,12 +1117,14 @@ export function LogMobileScreen({
     const el = scrollRef.current;
     if (el) el.scrollTop = shown?.turn === currentTurn ? el.scrollHeight : 0;
   }, [shown?.turn, currentTurn, events.length]);
-  return (
+  // 盤面の入れ物の中に置くと、画面の下側が切れてボタンが押せなくなることがあるため、
+  // 画面いちばん上（body の直下）に出し、高さは「今見えている画面の高さ」に合わせる。
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="対戦ログ"
-      className={`${LOG_THEME_CLASS} fixed inset-0 z-50 flex flex-col bg-[var(--lg-bg)] text-[var(--lg-ink)]`}
+      className={`${LOG_THEME_CLASS} fixed inset-x-0 top-0 z-50 flex h-[100dvh] flex-col bg-[var(--lg-bg)] text-[var(--lg-ink)]`}
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-[var(--lg-line)] bg-white px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
         <h2 className="text-xl font-black" style={FONT_DISPLAY}>
@@ -1151,20 +1153,8 @@ export function LogMobileScreen({
           </button>
         ))}
       </div>
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-        {shown && (
-          <TurnBlock
-            t={shown}
-            renderThumb={renderThumb}
-            activeLink={sheet?.link?.key ?? null}
-            onLink={(link) => setSheet({ link, zone: link.cards.some((c) => zones.success.some((s) => s.uid === c.uid)) && !link.strong ? "success" : "waiting" })}
-            big
-            setupOpen
-            isCurrent={shown.turn === currentTurn}
-          />
-        )}
-      </div>
-      <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--lg-line)] bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      {/* 控え室・成功ライブは、画面の下だと切れて押せないことがあるので上に置く。 */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--lg-line)] bg-white px-3 py-2">
         <button
           type="button"
           className="min-h-[44px] flex-1 border border-[var(--lg-cyan)] bg-[var(--lg-cyan-soft)] text-sm font-black text-[var(--lg-cyan-ink)]"
@@ -1184,12 +1174,25 @@ export function LogMobileScreen({
           <br />
           手札 <b className="text-[var(--lg-ink)]">{zones.handCount}</b>
         </p>
-      </footer>
+      </div>
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)+2rem)]">
+        {shown && (
+          <TurnBlock
+            t={shown}
+            renderThumb={renderThumb}
+            activeLink={sheet?.link?.key ?? null}
+            onLink={(link) => setSheet({ link, zone: link.cards.some((c) => zones.success.some((s) => s.uid === c.uid)) && !link.strong ? "success" : "waiting" })}
+            big
+            setupOpen
+            isCurrent={shown.turn === currentTurn}
+          />
+        )}
+      </div>
       {sheet && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/40" onClick={() => setSheet(null)}>
           <section
             aria-label={sheet.link?.title ?? (sheet.zone === "waiting" ? "控え室" : "成功ライブ")}
-            className="max-h-[80dvh] w-full overflow-y-auto bg-white px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+            className="max-h-[80dvh] w-full overflow-y-auto bg-white px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-2">
@@ -1228,6 +1231,7 @@ export function LogMobileScreen({
           </section>
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
