@@ -12,6 +12,7 @@ import {
   keepPreviousData,
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -23,6 +24,16 @@ import {
   saveSoloSnapshot,
   trimSoloHistory,
 } from "./local/soloHistory";
+import {
+  clearCheckedWish,
+  getWishItems,
+  mergeWishFromBackup,
+  setWishChecked,
+  setWishMemo,
+  setWishQty,
+  useWishItems,
+  type WishItem,
+} from "./local/wishlist";
 import {
   deleteSimRecord,
   loadSimRecords,
@@ -1160,6 +1171,7 @@ function CardTile({
   onOpen: () => void;
 }) {
   const hasStepper = count !== null && onCount !== null;
+  const wished = useWishItems().some((i) => i.cardId === card.id);
   return (
     <div className="relative flex min-w-0 flex-col overflow-hidden rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)]">
       <button
@@ -1177,12 +1189,27 @@ function CardTile({
           alt={`${card.name}（${card.cardNumber}）`}
           className={`w-full bg-[var(--surface2)] object-contain ${card.kind === "ライブ" ? "aspect-[7/5]" : "aspect-[5/7]"}`}
         />
-        {count !== null && count > 0 && (
-          <span
-            aria-label={`編集中デッキに${count}枚`}
-            className="absolute bottom-1.5 right-1.5 min-w-12 rounded-full bg-[#555555] px-2.5 py-1 text-center text-[2rem] font-black leading-none text-white shadow ring-1 ring-white/60"
-          >
-            {count}
+        {(wished || (count !== null && count > 0)) && (
+          <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1">
+            {wished && (
+              <span
+                aria-label="欲しいものリストに入っています"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-white shadow ring-1 ring-white/70"
+                style={{ backgroundColor: WISH_PINK }}
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <path d="M12 2.8l2.7 5.9 6.4.7-4.8 4.3 1.4 6.3L12 16.7 6.3 20l1.4-6.3L2.9 9.4l6.4-.7z" fill="#fff" />
+                </svg>
+              </span>
+            )}
+            {count !== null && count > 0 && (
+              <span
+                aria-label={`編集中デッキに${count}枚`}
+                className="min-w-12 rounded-full bg-[#555555] px-2.5 py-1 text-center text-[2rem] font-black leading-none text-white shadow ring-1 ring-white/60"
+              >
+                {count}
+              </span>
+            )}
           </span>
         )}
       </button>
@@ -1257,9 +1284,12 @@ function Catalog({
   deckSummary,
   onShowDeck,
   onGoMyDecks,
+  onOpenWishlist,
 }: {
   state: State;
   deckCounts: Map<number, number>;
+  /** 欲しいものリストの画面を開く。 */
+  onOpenWishlist: () => void;
   onCount: (card: Card, next: number) => void;
   onOpen: (id: number) => void;
   /** 編集中デッキ名。null = デッキ未選択。 */
@@ -1370,7 +1400,8 @@ function Catalog({
   };
   return (
     <section aria-label="カードリスト">
-      <div className="mb-3 border-b border-[var(--border)] pb-3">
+      <div className="mb-3 flex items-start gap-2 border-b border-[var(--border)] pb-3">
+        <div className="min-w-0 flex-1">
         {deckName ? (
           <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-0 flex-1 basis-full min-[560px]:basis-52">
@@ -1413,6 +1444,15 @@ function Catalog({
             </button>
           </div>
         )}
+        </div>
+        <button
+          type="button"
+          onClick={onOpenWishlist}
+          aria-label="欲しいものリストを開く"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+        >
+          <StarIcon filled={false} className="h-6 w-6" />
+        </button>
       </div>
       <div className="flex gap-2">
         <input
@@ -2074,6 +2114,8 @@ function CardDetailContent({
       </div>
     </div>
 
+    {!compact && !textFirst && <WishBand cardId={card.id} />}
+
     {(card.text || card.tags.length > 0) && (
       <div className={textFirst ? "mt-3 text-left" : "mt-4"}>
         {card.text ? (
@@ -2092,6 +2134,355 @@ function CardDetailContent({
     )}
 
   </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 欲しいものリスト: 短いお知らせと、カード詳細の帯
+// ---------------------------------------------------------------------------
+
+const WISH_PINK = "#E5007E";
+let wishToastListener: ((message: string) => void) | null = null;
+
+function showWishToast(message: string) {
+  wishToastListener?.(message);
+}
+
+/** 欲しいものリストを変えたときの短いお知らせ（1.5秒で消える）。 */
+function WishToastHost() {
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    wishToastListener = (m) => {
+      setMessage(m);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setMessage(null), 1500);
+    };
+    return () => {
+      wishToastListener = null;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+  if (!message) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-24 z-[90] flex justify-center px-4"
+    >
+      <p className="rounded-full bg-[#1c1c28] px-4 py-2 text-sm font-bold text-white shadow-lg">
+        {message}
+      </p>
+    </div>
+  );
+}
+
+function StarIcon({ filled, className }: { filled: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className} width="20" height="20">
+      <path
+        d="M12 2.8l2.7 5.9 6.4.7-4.8 4.3 1.4 6.3L12 16.7 6.3 20l1.4-6.3L2.9 9.4l6.4-.7z"
+        fill={filled ? WISH_PINK : "none"}
+        stroke={filled ? WISH_PINK : "currentColor"}
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** カード詳細の細い帯。「+」でリストに入り、「−」で0にすると外れる。 */
+function WishBand({ cardId }: { cardId: number }) {
+  const items = useWishItems();
+  const qty = items.find((i) => i.cardId === cardId)?.qty ?? 0;
+  const inList = qty > 0;
+  const change = (next: number) => {
+    const n = Math.max(0, Math.min(99, next));
+    if (n === qty) return;
+    setWishQty(cardId, n);
+    showWishToast(n === 0 ? "欲しいものリストから外しました" : `欲しいものリストに${n}枚 入れました`);
+  };
+  const stepBtn =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-xl font-black leading-none disabled:opacity-30";
+  const stepStyle = inList
+    ? { borderColor: WISH_PINK, color: WISH_PINK }
+    : undefined;
+  return (
+    <div
+      className={`mt-3 flex items-center gap-2 rounded-full border bg-[var(--surface)] py-1 pl-3 pr-1.5 ${
+        inList ? "" : "border-[var(--border)]"
+      }`}
+      style={inList ? { borderColor: WISH_PINK, boxShadow: `0 0 10px ${WISH_PINK}55` } : undefined}
+    >
+      <StarIcon filled={inList} className={inList ? "" : "text-[var(--dim)]"} />
+      <span className="min-w-0 flex-1 truncate text-sm font-black">欲しいものリストへ</span>
+      <button
+        type="button"
+        aria-label="欲しいものリストの枚数を減らす"
+        disabled={!inList}
+        onClick={() => change(qty - 1)}
+        className={`${stepBtn} ${inList ? "" : "border-[var(--border)] bg-[var(--surface2)]"}`}
+        style={stepStyle}
+      >
+        −
+      </button>
+      <span
+        className="w-8 text-center font-display text-xl font-black"
+        style={inList ? { color: WISH_PINK } : undefined}
+        aria-label={`${qty}枚`}
+      >
+        {qty}
+      </span>
+      <button
+        type="button"
+        aria-label="欲しいものリストの枚数を増やす"
+        disabled={qty >= 99}
+        onClick={() => change(qty + 1)}
+        className={`${stepBtn} ${inList ? "" : "border-[var(--border)] bg-[var(--surface2)]"}`}
+        style={stepStyle}
+      >
+        +
+      </button>
+    </div>
+  );
+}
+
+/** 欲しいものリストの1行分（カード情報はカード詳細のデータから読む）。 */
+function WishRowItem({
+  item,
+  card,
+  onOpen,
+}: {
+  item: WishItem;
+  card: Card | undefined;
+  onOpen: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.memo);
+  const done = item.checked;
+  const stepBtn =
+    "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface2)] text-xl font-black leading-none";
+  const saveMemo = () => {
+    setWishMemo(item.cardId, draft.trim());
+    setEditing(false);
+  };
+  return (
+    <li className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5">
+      <div className={`flex items-center gap-2.5 ${done ? "opacity-50" : ""}`}>
+        <label className="flex h-10 w-10 shrink-0 items-center justify-center">
+          <input
+            type="checkbox"
+            checked={done}
+            onChange={(e) => setWishChecked(item.cardId, e.target.checked)}
+            aria-label={`${card?.name ?? "このカード"}を買った`}
+            className="h-6 w-6 accent-[var(--good)]"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`${card?.name ?? "カード"}の詳細を見る`}
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+        >
+          {card ? (
+            <CardImage
+              size="small"
+              card={card}
+              alt={`${card.name}（${card.cardNumber}）`}
+              className={`shrink-0 rounded bg-[var(--surface2)] object-contain ${card.kind === "ライブ" ? "h-12 w-[4.2rem]" : "h-[4.2rem] w-12"}`}
+            />
+          ) : (
+            <span className="h-[4.2rem] w-12 shrink-0 rounded bg-[var(--surface2)]" />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className={`block break-words font-black leading-tight ${done ? "line-through" : ""}`}>
+              {card?.name ?? "読み込み中…"}
+            </span>
+            {card && (
+              <>
+                <span className="block text-xs font-bold">{card.cardNumber}</span>
+                <span className="block break-words text-xs text-[var(--dim)]">{card.expansionName}</span>
+              </>
+            )}
+          </span>
+        </button>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        {editing ? (
+          <input
+            autoFocus
+            value={draft}
+            maxLength={500}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={saveMemo}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveMemo();
+              if (e.key === "Escape") {
+                setDraft(item.memo);
+                setEditing(false);
+              }
+            }}
+            aria-label="メモ"
+            placeholder="メモ"
+            className={`${inputClass} min-h-10 flex-1`}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(item.memo);
+              setEditing(true);
+            }}
+            aria-label={item.memo ? `メモ: ${item.memo}（押して書き換える）` : "メモを追加"}
+            className={`flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-dashed border-[var(--border)] px-2.5 text-left text-sm ${
+              item.memo ? "" : "text-[var(--dim)]"
+            } ${done ? "opacity-50" : ""}`}
+          >
+            <span aria-hidden="true">✎</span>
+            <span className="min-w-0 break-words">{item.memo || "メモを追加"}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label="枚数を減らす（0で外れます）"
+          onClick={() => setWishQty(item.cardId, item.qty - 1)}
+          className={stepBtn}
+        >
+          −
+        </button>
+        <span className={`w-7 text-center text-xl font-black ${done ? "opacity-50" : ""}`} style={{ color: done ? undefined : WISH_PINK }}>
+          {item.qty}
+        </span>
+        <button
+          type="button"
+          aria-label="枚数を増やす"
+          disabled={item.qty >= 99}
+          onClick={() => setWishQty(item.cardId, item.qty + 1)}
+          className={`${stepBtn} disabled:opacity-30`}
+        >
+          +
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** 欲しいものリストの画面。 */
+function WishlistScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (id: number) => void }) {
+  const items = useWishItems();
+  const queryClient = useQueryClient();
+  const details = useQueries({
+    queries: items.map((i) => ({
+      queryKey: ["card-detail", i.cardId],
+      queryFn: () => api.getCardDetail({ id: i.cardId }),
+    })),
+  });
+  const cardOf = (id: number): Card | undefined => {
+    const idx = items.findIndex((i) => i.cardId === id);
+    return idx >= 0 ? details[idx]?.data?.card : undefined;
+  };
+  const sorted = [...items].sort((a, b) => a.addedAt - b.addedAt);
+  const todo = sorted.filter((i) => !i.checked);
+  const bought = sorted.filter((i) => i.checked);
+  const totalQty = items.reduce((a, i) => a + i.qty, 0);
+
+  const copyText = async () => {
+    try {
+      // 買う分（チェックの付いていないカード）を、1行に1枚ずつ。
+      const lines: string[] = [];
+      for (const i of todo) {
+        const res = await queryClient.fetchQuery({
+          queryKey: ["card-detail", i.cardId],
+          queryFn: () => api.getCardDetail({ id: i.cardId }),
+        });
+        const c = res.card;
+        lines.push(
+          [c.name, c.cardNumber, c.expansionName, `×${i.qty}`, i.memo].filter((x) => x !== "").join(" "),
+        );
+      }
+      const text = lines.join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showWishToast(lines.length > 0 ? `${lines.length}行をコピーしました` : "コピーする行がありません");
+    } catch {
+      showWishToast("コピーできませんでした");
+    }
+  };
+
+  return (
+    <section aria-label="欲しいものリスト">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="カードリストへ戻る"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-2xl font-black"
+        >
+          ‹
+        </button>
+        <h2 className="min-w-0 flex-1 text-lg font-black">欲しいものリスト</h2>
+        <button
+          type="button"
+          onClick={() => void copyText()}
+          className="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-black"
+        >
+          テキストでコピー
+        </button>
+      </div>
+      <p className="mt-3 flex items-center gap-2 border-b border-[var(--border)] pb-3 text-sm font-bold">
+        <StarIcon filled className="shrink-0" />
+        <span>全部で</span>
+        <span className="text-2xl font-black">{items.length}</span>
+        <span>種類</span>
+        <span className="text-2xl font-black" style={{ color: WISH_PINK }}>{totalQty}</span>
+        <span>枚</span>
+      </p>
+      {items.length === 0 ? (
+        <p className="mt-6 rounded-[var(--radius)] border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--dim)]">
+          まだ入っていません。カードの詳細で「欲しいものリストへ」の「+」を押すと、ここに入ります。
+        </p>
+      ) : (
+        <>
+          <ul className="mt-3 space-y-2">
+            {todo.map((i) => (
+              <WishRowItem key={i.cardId} item={i} card={cardOf(i.cardId)} onOpen={() => onOpen(i.cardId)} />
+            ))}
+          </ul>
+          {bought.length > 0 && (
+            <>
+              <h3 className="mt-5 text-sm font-black">買ったもの</h3>
+              <ul className="mt-2 space-y-2">
+                {bought.map((i) => (
+                  <WishRowItem key={i.cardId} item={i} card={cardOf(i.cardId)} onOpen={() => onOpen(i.cardId)} />
+                ))}
+              </ul>
+              <div className="mt-3 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearCheckedWish();
+                    showWishToast(`${bought.length}種類を消しました`);
+                  }}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-black"
+                >
+                  チェック済みをまとめて消す
+                </button>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -2476,7 +2867,15 @@ function MyDecks({
     try {
       const res = await fetch(state.deckBackup.url);
       if (!res.ok) throw new Error();
-      const blob = await res.blob();
+      let blob = await res.blob();
+      try {
+        // デッキのバックアップに、欲しいものリスト（枚数・チェック・メモ）も入れる。
+        const data = JSON.parse(await blob.text()) as Record<string, unknown>;
+        data.wishlist = { version: 1, items: getWishItems() };
+        blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+      } catch {
+        // 入れられなければ、デッキだけのバックアップを書き出す。
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -2493,11 +2892,18 @@ function MyDecks({
     try {
       const text = await file.text();
       const result = await api.restoreDeckBackup({ backup: text, force: true });
-      setNotice(
+      let wishAdded = 0;
+      try {
+        const data = JSON.parse(text) as { wishlist?: { items?: unknown } };
+        wishAdded = mergeWishFromBackup(data.wishlist?.items);
+      } catch {
+        // 欲しいものリストが入っていないバックアップは、デッキだけ読み込む。
+      }
+      const deckText =
         result.restored > 0
           ? `バックアップから${result.restored}個のデッキを読み込みました（${result.restoredNames.join("、")}）`
-          : "このバックアップのデッキは、すでにすべて保存されています",
-      );
+          : "このバックアップのデッキは、すでにすべて保存されています";
+      setNotice(wishAdded > 0 ? `${deckText}。欲しいものリストに${wishAdded}種類を足しました` : deckText);
       await invalidate();
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "バックアップを読み込めませんでした");
@@ -23770,6 +24176,7 @@ export function App() {
   });
 
   const wideScreen = useWideScreen();
+  const [wishOpen, setWishOpen] = useState(false);
   const openCard = useCallback(
     (id: number, canEdit = true) => {
       setInspectCardId(id);
@@ -23948,8 +24355,12 @@ export function App() {
       >
         {/* Catalog stays mounted (hidden) while other tabs show, so its
             search conditions and loaded pages survive a tab round-trip. */}
-        <div hidden={tab !== "catalog"}>
+        {tab === "catalog" && wishOpen && (
+          <WishlistScreen onBack={() => setWishOpen(false)} onOpen={(id) => openCard(id, true)} />
+        )}
+        <div hidden={tab !== "catalog" || wishOpen}>
           <Catalog
+            onOpenWishlist={() => setWishOpen(true)}
             state={data}
             deckCounts={deckCounts}
             deckName={editingDeck?.name ?? null}
@@ -24044,6 +24455,7 @@ export function App() {
 
   const overlays = (
     <>
+      <WishToastHost />
       {deckPopupOpen && editingDeck && (
         <DeckPopupContent
           mode="edit"
