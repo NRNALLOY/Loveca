@@ -131,3 +131,36 @@ describe("ライブ開始時能力を実際に処理して上限を出す", () =
     expect(g.players[0].liveZone[0]!.faceUp).toBe(false);
   });
 });
+
+describe("ライブ開始時の効果を処理した後の成功率", () => {
+  function liveStartGame() {
+    const g = makeGame({ phase: "performance", perfStep: "reveal" });
+    const p = g.players[0];
+    putStage(g, 0, 1, makeCard({ blade: 1, text: "【ライブ開始時】ライブ終了時まで、[赤ハート]を得る。" }));
+    putLive(g, 0, makeCard({ kind: "ライブ", hearts: [0, 0, 2, 0, 0, 0, 0] }));
+    p.deck = ["赤1", "-", "-", "-"].map((bh) => play(makeCard({ bladeHeart: bh })));
+    engine.revealLives(g, 0);
+    return g;
+  }
+  test("処理前（待機中）は効果を見込んで計算する", () => {
+    const g = liveStartGame();
+    expect(engine.pendingList(g).length).toBe(1);
+    // 赤1を得た後、山札4枚から1枚めくって赤1 → 1/4
+    expect(engine.liveOddsOf(g, 0)!.high).toBeCloseTo(1 / 4, 6);
+  });
+  test("処理し終えた後は二重に数えない", () => {
+    const g = liveStartGame();
+    for (let k = 0; k < 10; k += 1) {
+      if (g.activeResolution) engine.advanceResolution(g, {});
+      else {
+        const next = engine.pendingList(g)[0];
+        if (!next) break;
+        engine.startResolution(g, next);
+      }
+    }
+    expect(engine.ownedHeartsOf(g, 0).hearts[2]).toBe(1);
+    const o = engine.liveOddsOf(g, 0)!;
+    expect(o.low).toBeCloseTo(1 / 4, 6);
+    expect(o.high).toBeCloseTo(1 / 4, 6);
+  });
+});

@@ -5773,11 +5773,18 @@ function simulateLiveStart(
   let sim: SoloGame;
   try {
     sim = structuredClone(g);
-    sim.phase = "performance";
-    sim.actor = side;
-    sim.perfStep = "reveal";
-    sim.activeResolution = null;
-    revealLives(sim, side);
+    // すでにライブを公開した後（ライブ開始時の処理中・処理後）は、公開をやり直さない。
+    // やり直すと、処理済みの【ライブ開始時】能力をもう一度数えてしまう。
+    // 残っている能力（待機中・解決中）だけを続きから処理する。
+    const alreadyRevealed =
+      g.phase === "performance" && g.actor === side && g.perfStep === "liveStart";
+    if (!alreadyRevealed) {
+      sim.phase = "performance";
+      sim.actor = side;
+      sim.perfStep = "reveal";
+      sim.activeResolution = null;
+      revealLives(sim, side);
+    }
   } catch {
     return null;
   }
