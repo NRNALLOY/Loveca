@@ -17508,6 +17508,22 @@ function SoloCardTile({
             />
           )}
         </span>
+      ) : landscape && !rotated && !isLive ? (
+        // 横向き枠（セットエリア）に置いたメンバー等の縦長カードは、
+        // 90度横に倒して枠いっぱいに表示する。
+        <span
+          className={`relative block w-full overflow-hidden bg-white [container-type:size] ${
+            fill ? "h-full" : "aspect-[7/5]"
+          }`}
+        >
+          <CardImage
+            size="medium"
+            card={card}
+            alt={`${card.name}（${card.cardNumber}）`}
+            className="absolute left-1/2 top-1/2 object-fill"
+            style={liveImageStyle}
+          />
+        </span>
       ) : landscape && !rotated ? (
         <CardImage
           size="small"
