@@ -310,5 +310,5 @@
 ## Deck Log relay (Cloudflare Worker) — 2026-12-21
 - The app runs in the browser only, and Deck Log does not allow cross-site requests, so Deck Log calls go through a Cloudflare Worker relay: `relay/decklog-relay.js` (pasted by hand into the Cloudflare dashboard; no keys/passwords involved).
 - Relay URL: `https://loveca-decklog.ryo627longmp.workers.dev` (`DECKLOG_RELAY` in `server/src/actions.ts`).
-- The relay only forwards allowed origins (nrnalloy.github.io, localhost:4173) and whitelisted paths. Step 1: `POST /system/app/api/view/{CODE}` only. Step 2 (todo): add check/create/publish to `ROUTES` in the relay and re-paste it in Cloudflare.
+- The relay only forwards allowed origins (nrnalloy.github.io, localhost:4173) and whitelisted paths. Step 1: `POST /system/app/api/view/{CODE}` only. Step 2 (done 2026-12-21): `create/`, `check/11`, `publish/11` added to `ROUTES` (Referer `/create?c=11`); the relay must be re-pasted in Cloudflare after any change to `relay/decklog-relay.js`.
 - The app sends the body as `text/plain` to avoid a CORS preflight; the relay forwards it as JSON and sets Referer/User-Agent itself.

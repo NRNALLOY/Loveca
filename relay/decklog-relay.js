@@ -7,7 +7,7 @@
 // 安全のため、次の条件をすべて満たすものだけを中継する。
 //   - 送り元がこのアプリ（または手元での確認用 localhost）であること
 //   - POST であること
-//   - 問い合わせ先がデッキログの決まった場所（今は「デッキの読み込み」だけ）であること
+//   - 問い合わせ先がデッキログの決まった場所（読み込み view と、発行 create／check／publish）であること
 //
 // このファイルの中身を、Cloudflare の管理画面（Edit code）にそのまま貼り付けて使う。
 // ---------------------------------------------------------------------------
@@ -20,12 +20,25 @@ const ALLOWED_ORIGINS = [
   "http://localhost:4173",
 ];
 
-// 中継を許可する問い合わせ先（今はデッキの読み込みだけ）
+// 中継を許可する問い合わせ先（デッキの読み込み・発行）
 // referer は、デッキログ側に「どの画面からの問い合わせか」として伝える値
 const ROUTES = [
   {
     pattern: /^\/system\/app\/api\/view\/([A-Z0-9]{4,10})$/,
     referer: (m) => `${DECKLOG}/view/${m[1]}`,
+  },
+  // 発行：発行用の合言葉の取得 → 構築チェック → 発行
+  {
+    pattern: /^\/system\/app\/api\/create\/$/,
+    referer: () => `${DECKLOG}/create?c=11`,
+  },
+  {
+    pattern: /^\/system\/app\/api\/check\/11$/,
+    referer: () => `${DECKLOG}/create?c=11`,
+  },
+  {
+    pattern: /^\/system\/app\/api\/publish\/11$/,
+    referer: () => `${DECKLOG}/create?c=11`,
   },
 ];
 
