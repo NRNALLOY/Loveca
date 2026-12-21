@@ -296,3 +296,24 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   .card-pop-overlay, .card-pop-sheet { animation: none; }
 }
+
+/* 一人回しのログ（明るい近未来の統一デザイン: 明るいグレー地・水色とピンク）。 */
+.solo-log {
+  --lg-bg: #eef1f5;
+  --lg-ink: #121826;
+  --lg-sub: #5b6475;
+  --lg-line: #d3d9e2;
+  --lg-chip: #e3e7ee;
+  --lg-cyan: #1aa7d0;
+  --lg-cyan-ink: #0b6f8f;
+  --lg-cyan-soft: #e3f5fb;
+  --lg-teal: #0b6f8f;
+  --lg-pink: #e6007e;
+  --lg-pink-soft: #fde7f2;
+  --lg-slate: #7d8798;
+  font-family: "M PLUS 1", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  background-image:
+    linear-gradient(rgba(26, 167, 208, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(26, 167, 208, 0.06) 1px, transparent 1px);
+  background-size: 24px 24px;
+}

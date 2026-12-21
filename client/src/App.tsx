@@ -35,6 +35,18 @@ import {
   type WishItem,
 } from "./local/wishlist";
 import { api, type ApiResponse } from "./api";
+import { LogFullView, LogMobileScreen, LogPanel, type ZonesNow } from "./SoloLog";
+import {
+  appendMovesToLast,
+  cardRefOf,
+  diffZoneSnapshots,
+  settleLimboMoves,
+  takeZoneSnapshot,
+  type LogCardRef,
+  type LogPhase,
+  type SoloLogEvent,
+  type ZoneSnapshot,
+} from "./soloLogData";
 import {
   abilityTextLabel,
   bladeHeartColorOf,
@@ -4502,6 +4514,14 @@ interface SoloGame {
    * against g.turn, so it expires by itself when the turn passes.
    */
   noEffectActivateTurn?: number;
+  /** 見やすいログ用のデータ（1つの出来事＝1件）。古い保存データには無い。 */
+  events?: SoloLogEvent[];
+  /** ログ用: 直前に記録したときの自分のカードの置き場所。 */
+  logSnap?: ZoneSnapshot;
+  /** ログ用: いま「開始〜ドロー」を記録中か。 */
+  logStart?: boolean;
+  /** ログ用: 次の記録に添える「見ただけ」のカード。 */
+  logLooked?: LogCardRef[];
 }
 
 let soloUidSeq = 1;
@@ -4521,6 +4541,92 @@ function shuffle<T>(list: T[]): T[] {
 }
 function soloLog(g: SoloGame, message: string) {
   g.log.push(`T${g.turn} ${message}`);
+  recordLogEvent(g, message);
+}
+
+/**
+ * ログ文と一緒に、見やすいログ用のデータを1件残す。前回の記録から
+ * 置き場所が変わった自分のカードを拾い、解決中の能力があればその手順にする。
+ * ゲームの状態は（ログ用の項目以外）変えない。
+ */
+function recordLogEvent(g: SoloGame, message: string) {
+  const me = g.players[0];
+  const snap = takeZoneSnapshot(me);
+  if (!g.events) g.events = [];
+  const moves = g.logSnap
+    ? settleLimboMoves(g.events, diffZoneSnapshots(g.logSnap, snap))
+    : [];
+  g.logSnap = snap;
+  const phase: LogPhase = g.logStart
+    ? "start"
+    : g.phase === "mulligan"
+      ? "setup"
+      : g.phase === "normal"
+          ? "main"
+          : "live";
+  const res = g.activeResolution;
+  const event: SoloLogEvent = {
+    seq: (g.events?.length ?? 0) + 1,
+    turn: g.turn,
+    phase,
+    text: message,
+    moves,
+  };
+  if (g.logLooked && g.logLooked.length > 0) {
+    event.looked = g.logLooked;
+  }
+  g.logLooked = undefined;
+  if (res && res.side === 0) {
+    event.ability = {
+      key: res.pendingId,
+      trigger: TRIGGER_LABELS[res.trigger],
+      cardId: res.sourceCard.id,
+      cardName: res.sourceCard.name,
+      cardNumber: res.sourceCard.cardNumber,
+      kind: res.sourceCard.kind,
+    };
+  }
+  if (moves.some((m) => m.to === "waiting")) {
+    event.waitingAfter = me.waiting.map((c) => c.uid);
+  }
+  g.events.push(event);
+}
+
+/**
+ * 1つの操作が終わったときに呼ぶ。最後のログ文のあとに動いたカード
+ * （例: 「登場」と書いてからステージに置いた）を、その出来事に足す。
+ */
+function flushLogMoves(g: SoloGame, eventsBefore: number) {
+  if (!g.logSnap || !g.events) return;
+  const snap = takeZoneSnapshot(g.players[0]);
+  const moves = settleLimboMoves(g.events, diffZoneSnapshots(g.logSnap, snap));
+  g.logSnap = snap;
+  if (moves.length === 0) return;
+  if (g.events.length > eventsBefore) {
+    appendMovesToLast(g.events, moves);
+    return;
+  }
+  // この操作ではログ文が書かれていない（手動の移動など）: 移動だけの出来事にする。
+  const res = g.activeResolution;
+  g.events.push({
+    seq: g.events.length + 1,
+    turn: g.turn,
+    phase: g.phase === "mulligan" ? "setup" : g.phase === "normal" ? "main" : "live",
+    text: "カードを移動",
+    moves,
+    ...(res && res.side === 0
+      ? {
+          ability: {
+            key: res.pendingId,
+            trigger: TRIGGER_LABELS[res.trigger],
+            cardId: res.sourceCard.id,
+            cardName: res.sourceCard.name,
+            cardNumber: res.sourceCard.cardNumber,
+            kind: res.sourceCard.kind,
+          },
+        }
+      : {}),
+  });
 }
 /**
  * 1人回しの相手（ダミー）は番を持たない。カード効果の対象として
@@ -4642,6 +4748,7 @@ function placeEnergy(g: SoloGame, side: Side, count: number, wait: boolean) {
 /** アクティブ→エネルギー→ドローの自動処理をしてメインフェイズに入る。 */
 function startNormalPhase(g: SoloGame, side: Side) {
   const p = g.players[side];
+  g.logStart = true;
   g.phase = "normal";
   g.actor = side;
   const oppNoActive = stageMembersOf(g.players[otherSide(side)]).some((m) =>
@@ -4689,6 +4796,7 @@ function startNormalPhase(g: SoloGame, side: Side) {
     `${sideLabel(g, side)}の通常フェイズ: 全てアクティブ化、エネルギー${placed}枚追加（計${p.energy.length}枚）`,
   );
   drawCards(g, side, 1, "ドローフェイズ");
+  g.logStart = false;
 }
 
 interface BladeHeartInfo {
@@ -11536,6 +11644,7 @@ function executeStep(
         ? target.deck.slice(Math.max(0, target.deck.length - count))
         : target.deck.slice(0, count);
       const topUids = new Set(top.map((c) => c.uid));
+      if (targetSide === 0) g.logLooked = top.map(cardRefOf);
       const picked = takeCards(target.deck, selectedUids.filter((uid) => topUids.has(uid)));
       const rest = takeCards(
         target.deck,
@@ -16160,6 +16269,7 @@ function confirmMulligan(g: SoloGame, side: Side, returnUids: number[]) {
     // P-005: turn 1's history starts at the first normal phase;
     // mulligan actions are not 「このターン」 events.
     g.turnHistory = [];
+    g.logStart = true;
     soloLog(g, `ターン${g.turn}開始`);
     startNormalPhase(g, g.first);
   }
@@ -16965,6 +17075,7 @@ function finishTurn(g: SoloGame) {
   // P-005: 「このターン」 ends with the live phase; the next turn's
   // history starts empty at the first player's normal phase.
   g.turnHistory = [];
+  g.logStart = true;
   soloLog(g, `ターン${g.turn}開始`);
   startNormalPhase(g, g.first);
 }
@@ -17826,7 +17937,9 @@ function SoloPlay({
     if (!current) return false;
     const next = structuredClone(current);
     try {
+      const eventsBefore = next.events?.length ?? 0;
       fn(next);
+      flushLogMoves(next, eventsBefore);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "その操作はできません");
       return false;
@@ -21949,6 +22062,29 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
             : game.phase === "judgment"
               ? "勝敗判定"
               : "終了";
+  const nowLabel =
+    game.phase === "finished"
+      ? "終了"
+      : `T${game.turn} ${phaseShort}${game.phase === "mulligan" || game.phase === "judgment" ? "" : "フェイズ"}`;
+  const me = game.players[0];
+  const zonesNow: ZonesNow = {
+    waiting: me.waiting.map(cardRefOf),
+    success: me.success.map(cardRefOf),
+    deckCount: me.deck.length,
+    handCount: me.hand.length,
+  };
+  const renderLogThumb = (card: { id: number; name: string; cardNumber: string }, className: string) => (
+    <CardImage card={card} alt={card.name} size="small" className={`${className} overflow-hidden text-[8px]`} />
+  );
+  const cardById = new Map<number, Card>();
+  for (const list of [me.deck, me.hand, me.waiting, me.success, me.cheer, me.liveZone, me.energy, me.energyDeck]) {
+    for (const c of list) cardById.set(c.card.id, c.card);
+  }
+  for (const m of me.stage) {
+    if (!m) continue;
+    cardById.set(m.card.id, m.card);
+    for (const u of m.underCards ?? []) cardById.set(u.card.id, u.card);
+  }
   const pendingCount = pendingList(game).length;
   const statusText =
     game.phase === "finished"
@@ -22139,58 +22275,27 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
 
       {renderAssist(game)}
       {renderResolution(game)}
-      {showLog && (
-        <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label="対戦ログ"
-          onClick={() => setShowLog(false)}
-        >
-          <section
-            aria-label="対戦ログ"
-            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center gap-2 bg-[var(--surface)] px-4 py-3">
-              <h3 className="flex-1 font-black">ログ（{game.log.length}件）</h3>
-              <button
-                type="button"
-                aria-label="ログを閉じる"
-                className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
-                onClick={() => setShowLog(false)}
-              >
-                ✕
-              </button>
-              <button
-                type="button"
-                className="min-h-0 rounded-full border border-[var(--border)] px-3 py-1.5 text-xs font-black disabled:opacity-50"
-                disabled={starting}
-                onClick={() => {
-                  setShowLog(false);
-                  void startGame(game.config.myDeckId);
-                }}
-              >
-                ↻ 再試行
-              </button>
-            </div>
-            <ol className="mt-2 space-y-1 text-sm leading-relaxed">
-              {[...game.log].reverse().map((line, i) => (
-                <li key={`${game.log.length - i}-${line}`} className="break-words">
-                  {renderCardText(line)}
-                </li>
-              ))}
-            </ol>
-            <button
-              type="button"
-              className="sticky bottom-0 mt-4 w-full rounded-xl bg-[var(--surface2)] py-2.5 font-black"
-              onClick={() => setShowLog(false)}
-            >
-              閉じる
-            </button>
-          </section>
-        </div>
-      )}
+      {showLog &&
+        (wideScreen ? (
+          <LogFullView
+            events={game.events ?? []}
+            currentTurn={game.turn}
+            deckName={game.players[0].deckName}
+            zones={zonesNow}
+            renderThumb={renderLogThumb}
+            onOpenCard={onOpenCard}
+            onClose={() => setShowLog(false)}
+          />
+        ) : (
+          <LogMobileScreen
+            events={game.events ?? []}
+            currentTurn={game.turn}
+            zones={zonesNow}
+            renderThumb={renderLogThumb}
+            onOpenCard={onOpenCard}
+            onClose={() => setShowLog(false)}
+          />
+        ))}
 
       {renderCheerCenter(game)}
       {renderSheet(game)}
@@ -22228,27 +22333,48 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
           スマホでは表示されず、従来どおりシート／モーダルで確認する。 */}
       <aside
         aria-label="カード情報と対戦ログ"
-        className="hidden h-full min-h-0 w-[470px] shrink-0 flex-row border-l border-[var(--border)] lg:flex xl:w-[550px]"
+        className="hidden h-full min-h-0 w-[400px] shrink-0 flex-col border-l border-[var(--border)] lg:flex xl:w-[440px]"
       >
-        <div className="flex min-h-0 w-[250px] shrink-0 flex-col xl:w-[285px]">
         <section
           aria-label="カード情報"
-          className="min-h-0 flex-1 overflow-x-clip overflow-y-auto p-4 text-left"
+          className="shrink-0 border-b border-[var(--border)] p-3 text-left"
         >
-          {inspectId === null ? (
-            <p className="py-10 text-left text-sm leading-relaxed text-[var(--dim)]">
-              カードを選ぶと詳細が表示されます
-            </p>
-          ) : (
-            <CardDetailContent
-              cardId={inspectId}
-              deckCounts={new Map()}
-              onCount={() => {}}
-              canEditDeck={false}
-              compact
-              textFirst
-            />
-          )}
+          {(() => {
+            const card = inspectId === null ? undefined : cardById.get(inspectId);
+            if (!card) {
+              return (
+                <p className="py-2 text-left text-xs leading-relaxed text-[var(--dim)]">
+                  カードを選ぶと詳細が表示されます
+                </p>
+              );
+            }
+            return (
+              <button
+                type="button"
+                onClick={() => onOpenCard(card.id)}
+                aria-label={`${card.name}の詳しい効果を見る`}
+                className="flex w-full min-w-0 items-start gap-3 text-left"
+              >
+                <CardImage
+                  card={card}
+                  alt=""
+                  size="small"
+                  inspectOnHover={false}
+                  className="h-[104px] w-[74px] shrink-0 rounded-md object-cover"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-black">{card.name}</span>
+                  <span className="block text-[11px] text-[var(--dim)]">{card.cardNumber}</span>
+                  <span className="mt-1 line-clamp-3 text-xs leading-relaxed">
+                    {renderCardText(card.text || "（効果なし）")}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] font-bold text-[var(--cyan)]">
+                    押すと詳しく見る ›
+                  </span>
+                </span>
+              </button>
+            );
+          })()}
         </section>
 
         {pendingList(game).length > 0 && (
@@ -22327,26 +22453,15 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
             </ul>
           </section>
         )}
-        </div>
-
-        <section
-          aria-label="対戦ログ"
-          className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-[var(--border)]"
-        >
-          <h3 className="shrink-0 px-4 pb-1 pt-4 text-xs font-black text-[var(--dim)]">
-            ログ
-          </h3>
-          <ol className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-4 pb-3 text-xs leading-relaxed text-[var(--dim)]">
-            {[...game.log].slice(-60).reverse().map((line, i) => (
-              <li
-                key={`${game.log.length - i}-${line}`}
-                className={`break-words ${i === 0 ? "font-bold text-[var(--text)]" : ""}`}
-              >
-                {line}
-              </li>
-            ))}
-          </ol>
-        </section>
+        <LogPanel
+          events={game.events ?? []}
+          currentTurn={game.turn}
+          nowLabel={nowLabel}
+          zones={zonesNow}
+          renderThumb={renderLogThumb}
+          onOpenCard={onOpenCard}
+          onExpand={() => setShowLog(true)}
+        />
       </aside>
     </div>
   );
