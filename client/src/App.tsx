@@ -34,12 +34,6 @@ import {
   useWishItems,
   type WishItem,
 } from "./local/wishlist";
-import {
-  deleteSimRecord,
-  loadSimRecords,
-  saveSimRecord,
-  type SimRecord,
-} from "./local/simRecords";
 import { api, type ApiResponse } from "./api";
 import {
   abilityTextLabel,
@@ -4474,26 +4468,13 @@ interface TurnHistoryEvent {
   toArea?: number;
 }
 /**
- * 一人回しタブのモード（3つ）。
- * - solo: 1人回し。自分のデッキだけを回す練習（相手は行動しないダミー）。
- * - ai: AIと対戦。自分の側は手動、相手の側はAIが自動で操作する。
- * - sim: AIシミュレーション。AI同士が自動で最後まで対戦し、結果とログを記録する。
- * 旧「対戦用（両側を手動で操作）」は廃止した。
+ * 一人回しの設定。モードは「1人回し」だけ（AIと対戦・AIシミュレーションは削除）。
+ * mode / oppDeckId は古い保存データの読み込み判定のためだけに残している。
  */
-type SoloMode = "solo" | "ai" | "sim";
 interface SoloConfig {
   myDeckId: number;
-  oppDeckId: number;
-  /** 未保存の旧セーブデータは AI対戦として扱う（従来の動作）。 */
-  mode?: SoloMode;
-}
-function soloModeOf(g: SoloGame): SoloMode {
-  return g.config.mode ?? "ai";
-}
-/** その側をAIが操作するか（sim=両側、ai=相手側のみ）。 */
-function isAiControlled(g: SoloGame, side: Side): boolean {
-  const mode = soloModeOf(g);
-  return mode === "sim" || (mode === "ai" && side === 1);
+  oppDeckId?: number;
+  mode?: string;
 }
 interface SoloGame {
   config: SoloConfig;
@@ -4540,6 +4521,14 @@ function shuffle<T>(list: T[]): T[] {
 }
 function soloLog(g: SoloGame, message: string) {
   g.log.push(`T${g.turn} ${message}`);
+}
+/**
+ * 1人回しの相手（ダミー）は番を持たない。カード効果の対象として
+ * 盤面上は存在するが、マリガン・メイン・ライブセット・パフォーマンスの
+ * 手順はすべて飛ばして、自分の番だけを続けて回す。
+ */
+function hasNoTurn(g: SoloGame, side: Side): boolean {
+  return Boolean(g.players[side].dummy);
 }
 function sideLabel(g: SoloGame, side: Side): string {
   return `${SIDE_NAMES[side]}${g.first === side ? "（先攻）" : "（後攻）"}`;
@@ -4695,11 +4684,6 @@ function startNormalPhase(g: SoloGame, side: Side) {
     }
   }
   const placed = placeEnergy(g, side, 1, false);
-  if (p.dummy) {
-    // 1人回しモードのダミーはデッキを持たないため、ドローは行わない。
-    soloLog(g, `${sideLabel(g, side)}は練習用のため行動しません`);
-    return;
-  }
   soloLog(
     g,
     `${sideLabel(g, side)}の通常フェイズ: 全てアクティブ化、エネルギー${placed}枚追加（計${p.energy.length}枚）`,
@@ -14795,7 +14779,7 @@ function autoPendingItems(g: SoloGame): PendingAbility[] {
   if (g.activeResolution) return [];
   if (g.phase === "mulligan" || g.phase === "finished") return [];
   const priority = priorityPendingSide(g);
-  if (priority === null || isAiControlled(g, priority)) return [];
+  if (priority === null) return [];
   return pendingList(g).filter((item) => {
     if (item.side !== priority) return false;
     const ability = parsedAbilities(item.sourceCard)[item.abilityIndex];
@@ -15832,58 +15816,6 @@ function autoSelectionForPrompt(
   }
 }
 
-/** Resolve all pending abilities for the auto opponent side. */
-function autoResolvePending(g: SoloGame, side: Side) {
-  for (let guard = 0; guard < 100; guard += 1) {
-    if (g.activeResolution) {
-      if (g.activeResolution.side !== side) return;
-      const prompt = getCurrentPrompt(g);
-      // Both-players effect: the human picks their own card/member, so
-      // auto-resolution stops and leaves the prompt to the player.
-      if (prompt?.kind === "selectEnter" && prompt.side !== side) return;
-      if (
-        (prompt?.kind === "selectCards" ||
-          prompt?.kind === "selectMembers" ||
-          prompt?.kind === "selectArea" ||
-          prompt?.kind === "choice" ||
-          prompt?.kind === "optional") &&
-        prompt.ownerSide !== undefined &&
-        prompt.ownerSide !== side
-      ) {
-        return;
-      }
-      if (!prompt) {
-        advanceResolution(g);
-      } else {
-        advanceResolution(
-          g,
-          autoSelectionForPrompt(g, g.activeResolution, prompt),
-        );
-      }
-      continue;
-    }
-    if (priorityPendingSide(g) !== side) return;
-    const pending = pendingList(g).find((item) => item.side === side);
-    if (!pending) return;
-    const definition =
-      pending.abilityIndex < 0
-        ? undefined
-        : parsedAbilities(pending.sourceCard)[pending.abilityIndex];
-    if (
-      pending.abilityIndex >= 0 &&
-      (!definition || (!definition.supported && !definition.partial))
-    ) {
-      soloLog(
-        g,
-        `${sideLabel(g, side)}: 「${pending.sourceCard.name}」【${TRIGGER_LABELS[pending.trigger]}】は自動処理対象外のため、自動対戦では未処理です（手動補助対象）`,
-      );
-      completeManualPending(g, pending.id);
-      continue;
-    }
-    startResolution(g, pending);
-  }
-}
-
 function activatedAbilityState(
   g: SoloGame,
   side: Side,
@@ -16216,11 +16148,12 @@ function confirmMulligan(g: SoloGame, side: Side, returnUids: number[]) {
   } else {
     soloLog(g, `${sideLabel(g, side)}: マリガンなし（初手キープ）`);
   }
-  if (side === g.first) {
+  if (side === g.first && !hasNoTurn(g, otherSide(side))) {
     g.actor = otherSide(side);
     soloLog(g, `${sideLabel(g, g.actor)}のマリガン`);
   } else {
     for (const s of [0, 1] as Side[]) {
+      if (hasNoTurn(g, s)) continue;
       const placed = placeEnergy(g, s, 3, false);
       soloLog(g, `${sideLabel(g, s)}: エネルギーを${placed}枚置いた`);
     }
@@ -16237,7 +16170,7 @@ function endNormalPhase(g: SoloGame) {
   assertNoPendingAbilities(g);
   const side = g.actor;
   soloLog(g, `${sideLabel(g, side)}のメインフェイズ終了`);
-  if (side === g.first) {
+  if (side === g.first && !hasNoTurn(g, otherSide(side))) {
     startNormalPhase(g, otherSide(side));
   } else {
     g.phase = "liveSet";
@@ -16267,7 +16200,7 @@ function confirmLiveSet(g: SoloGame, side: Side, uids: number[]) {
   soloLog(g, `${sideLabel(g, side)}: カードを${chosen.length}枚裏向きにセット`);
   p.liveSetLimitDelta = 0;
   if (chosen.length > 0) drawCards(g, side, chosen.length, "ライブセット");
-  if (side === g.first) {
+  if (side === g.first && !hasNoTurn(g, otherSide(side))) {
     g.actor = otherSide(side);
     soloLog(g, `${sideLabel(g, g.actor)}のライブセット`);
   } else {
@@ -16323,7 +16256,7 @@ function finishLiveSet(g: SoloGame, side: Side) {
   p.liveSetLimitDelta = 0;
   soloLog(g, `${sideLabel(g, side)}: カード${count}枚のセットを確定`);
   if (count > 0) drawCards(g, side, count, "ライブセット");
-  if (side === g.first) {
+  if (side === g.first && !hasNoTurn(g, otherSide(side))) {
     g.actor = otherSide(side);
     soloLog(g, `${sideLabel(g, g.actor)}のライブセット`);
   } else {
@@ -16683,7 +16616,7 @@ function endPerformance(g: SoloGame) {
     }
   }
   if (pendingList(g).length > 0) return;
-  if (side === g.first) {
+  if (side === g.first && !hasNoTurn(g, otherSide(side))) {
     g.actor = otherSide(side);
     g.perfStep = "reveal";
     soloLog(g, `${sideLabel(g, g.actor)}のパフォーマンスフェイズ`);
@@ -17019,11 +16952,7 @@ function finishTurn(g: SoloGame) {
   if (reached.length === 1) {
     g.winner = reached[0] ?? null;
     g.phase = "finished";
-    if (soloModeOf(g) === "solo") {
-      soloLog(g, "成功ライブ3枚に到達しました（1人回しの目標達成）");
-    } else {
-      soloLog(g, `${SIDE_NAMES[g.winner as Side]}の勝利（成功ライブ3枚）`);
-    }
+    soloLog(g, "成功ライブ3枚に到達しました（1人回しの目標達成）");
     return;
   }
   // 一方だけが成功ライブへ移動したら、そのプレイヤーが次の先攻（8.4.13）。
@@ -17038,272 +16967,6 @@ function finishTurn(g: SoloGame) {
   g.turnHistory = [];
   soloLog(g, `ターン${g.turn}開始`);
   startNormalPhase(g, g.first);
-}
-
-// ---------------------------------------------------------------------------
-// 相手の自動操作（簡易AI）
-// ---------------------------------------------------------------------------
-
-function memberValue(card: Card): number {
-  const hearts = card.hearts.reduce((a, b) => a + b, 0);
-  return hearts * 2 + (card.blade ?? 0) * 1.5 + (card.cost ?? 0) * 0.3;
-}
-
-function autoMulligan(g: SoloGame, side: Side) {
-  const p = g.players[side];
-  const lives = p.hand.filter((c) => c.card.kind === "ライブ");
-  const returnUids =
-    lives.length > 2 ? lives.slice(2).map((c) => c.uid) : [];
-  confirmMulligan(g, side, returnUids);
-}
-
-function autoNormalPhase(g: SoloGame, side: Side) {
-  const p = g.players[side];
-  autoResolvePending(g, side);
-  for (let guard = 0; guard < 8; guard += 1) {
-    const emptyAreas = [0, 1, 2].filter((a) => !p.stage[a]);
-    const members = p.hand
-      .filter((c) => c.card.kind === "メンバー")
-      .sort((x, y) => memberValue(y.card) - memberValue(x.card));
-    let played = false;
-    if (emptyAreas.length > 0) {
-      for (const c of members) {
-        if ((c.card.cost ?? 0) <= activeEnergyOf(p)) {
-          playMember(g, side, c.uid, emptyAreas[0] ?? 0, false);
-          played = true;
-          break;
-        }
-      }
-    } else {
-      // バトンタッチでより強いメンバーに交代できるか探す。
-      outer: for (const c of members) {
-        for (let area = 0; area < 3; area += 1) {
-          const existing = p.stage[area];
-          if (!existing || existing.enteredTurn === g.turn) continue;
-          const payment = Math.max(
-            0,
-            (c.card.cost ?? 0) - (existing.card.cost ?? 0),
-          );
-          if (
-            memberValue(c.card) > memberValue(existing.card) + 2 &&
-            payment <= activeEnergyOf(p)
-          ) {
-            playMember(g, side, c.uid, area, true);
-            played = true;
-            break outer;
-          }
-        }
-      }
-    }
-    if (!played) break;
-    autoResolvePending(g, side);
-  }
-  // 起動能力: beneficial supported abilities only.
-  for (let guard = 0; guard < 8; guard += 1) {
-    autoResolvePending(g, side);
-    if (hasPendingAbilities(g)) break;
-    let activated = false;
-    for (const member of stageMembersOf(p)) {
-      for (const ability of parsedAbilities(member.card)) {
-        if (!ability.triggers.includes("activated")) continue;
-        const state = activatedAbilityState(g, side, member.uid, member.card, "stage", ability);
-        if (!state.legal) continue;
-        const sacrificesSelf = ability.costSteps.some((step) => step.type === "selfToWaiting");
-        const recoversLive = ability.steps.some(
-          (step) => step.type === "recover" && step.filter?.kind === "ライブ",
-        );
-        const recoversMember = ability.steps.some(
-          (step) => step.type === "recover" && step.filter?.kind === "メンバー",
-        );
-        const handLives = p.hand.filter((c) => c.card.kind === "ライブ").length;
-        const emptyAreas = p.stage.filter((m) => !m).length;
-        if (sacrificesSelf && recoversLive && handLives >= 2) continue;
-        if (sacrificesSelf && recoversMember && emptyAreas === 0) continue;
-        if (stepsScore(ability.steps) + stepsScore(ability.costSteps) <= 0) continue;
-        startActivatedAbility(g, side, member.uid, member.card, "stage", ability.index);
-        autoResolvePending(g, side);
-        activated = true;
-        break;
-      }
-      if (activated) break;
-    }
-    if (!activated) break;
-  }
-  autoResolvePending(g, side);
-  if (!hasPendingAbilities(g)) endNormalPhase(g);
-}
-
-function autoLiveSet(g: SoloGame, side: Side) {
-  const p = g.players[side];
-  const owned = ownedHeartsOf(g, side);
-  const ownedTotal = owned.hearts.reduce((a, b) => a + b, 0) + owned.all;
-  const blades = bladeTotalOf(g, side);
-  const lives = p.hand
-    .filter((c) => c.card.kind === "ライブ")
-    .sort((x, y) => (y.card.liveScore ?? 0) - (x.card.liveScore ?? 0));
-  const chosen: PlayCard[] = [];
-  let budget = ownedTotal + blades * 0.8;
-  for (const live of lives) {
-    if (chosen.length >= 2) break;
-    const need = live.card.hearts.reduce((a, b) => a + b, 0);
-    let deficit = 0;
-    for (let i = 1; i < 7; i += 1) {
-      deficit += Math.max(0, (live.card.hearts[i] ?? 0) - (owned.hearts[i] ?? 0));
-    }
-    if (need <= budget && deficit <= blades + owned.all) {
-      chosen.push(live);
-      budget -= need;
-    }
-  }
-  if (chosen.length === 0 && lives.length > 0) {
-    // 成功見込みが薄くても、ドロー循環のため最も軽いライブを1枚セットする。
-    const lightest = [...lives].sort(
-      (x, y) =>
-        x.card.hearts.reduce((a, b) => a + b, 0) -
-        y.card.hearts.reduce((a, b) => a + b, 0),
-    )[0];
-    if (lightest) chosen.push(lightest);
-  }
-  confirmLiveSet(
-    g,
-    side,
-    chosen.map((c) => c.uid),
-  );
-}
-
-function autoPerformance(g: SoloGame, side: Side) {
-  revealLives(g, side);
-  autoResolvePending(g, side);
-  if (g.perfStep === "liveStart" && !hasPendingAbilities(g)) {
-    const { drawIcons } = doCheer(g, side);
-    if (drawIcons > 0) drawCards(g, side, drawIcons, "ドローアイコン");
-    const stepAfterCheer: string = g.perfStep;
-    if (stepAfterCheer === "cheer") fireAutoEvent(g, { type: "cheer", side });
-    autoResolvePending(g, side);
-    const stepAfterResolve: string = g.perfStep;
-    if (!hasPendingAbilities(g) && stepAfterResolve === "cheer") judgePerformance(g, side);
-  }
-  if (!hasPendingAbilities(g)) endPerformance(g);
-}
-
-function autoJudgmentChoice(g: SoloGame, side: Side) {
-  const p = g.players[side];
-  const best = [...p.liveZone].sort(
-    (x, y) => (y.card.liveScore ?? 0) - (x.card.liveScore ?? 0),
-  )[0];
-  if (best) moveSuccessLive(g, side, best.uid);
-}
-
-/**
- * パフォーマンスを現在の小ステップから1段だけ自動で進める。
- * autoPerformance は公開（reveal）から呼ぶ前提のため、待機能力の解決を
- * 挟んでライブ開始時で止まった状態から再開できるよう、ここで分岐する。
- */
-function autoPerformanceStep(g: SoloGame, side: Side) {
-  if (g.phase !== "performance" || g.actor !== side) {
-    throw new Error("今はパフォーマンスを進められません");
-  }
-  if (g.perfStep === "reveal") {
-    autoPerformance(g, side);
-    return;
-  }
-  autoResolvePending(g, side);
-  if (hasPendingAbilities(g) || g.activeResolution) return;
-  if (g.perfStep === "liveStart") {
-    const { drawIcons } = doCheer(g, side);
-    if (drawIcons > 0) drawCards(g, side, drawIcons, "ドローアイコン");
-    const stepAfterCheer: string = g.perfStep;
-    if (stepAfterCheer === "cheer") fireAutoEvent(g, { type: "cheer", side });
-    autoResolvePending(g, side);
-    const stepAfterResolve: string = g.perfStep;
-    if (!hasPendingAbilities(g) && stepAfterResolve === "cheer") {
-      judgePerformance(g, side);
-    }
-  } else if (g.perfStep === "cheer") {
-    judgePerformance(g, side);
-  }
-  if (!hasPendingAbilities(g) && !g.activeResolution && g.perfStep === "done") {
-    endPerformance(g);
-  }
-}
-
-/** AIシミュレーション: 現在の状態からAIの手を1つだけ進める。 */
-function stepAiSimulation(g: SoloGame) {
-  if (g.phase === "finished") return;
-  if (g.turn > 60) {
-    g.winner = "draw";
-    g.phase = "finished";
-    soloLog(
-      g,
-      "AIシミュレーション: 60ターンで決着がつかなかったため、引き分けとして終了します",
-    );
-    return;
-  }
-  if (g.activeResolution) {
-    const prompt = getCurrentPrompt(g);
-    if (!prompt) advanceResolution(g);
-    else advanceResolution(g, autoSelectionForPrompt(g, g.activeResolution, prompt));
-    return;
-  }
-  if (pendingList(g).length > 0) {
-    autoResolvePending(g, priorityPendingSide(g) ?? g.actor);
-    return;
-  }
-  switch (g.phase) {
-    case "mulligan":
-      autoMulligan(g, g.actor);
-      break;
-    case "normal":
-      autoNormalPhase(g, g.actor);
-      break;
-    case "liveSet":
-      autoLiveSet(g, g.actor);
-      break;
-    case "performance":
-      autoPerformanceStep(g, g.actor);
-      break;
-    case "judgment": {
-      const pending = g.judgment?.pending[0];
-      if (pending !== undefined) autoJudgmentChoice(g, pending);
-      else finishTurn(g);
-      break;
-    }
-    default:
-      break;
-  }
-}
-
-/** 1人回しモードのダミー（相手側）の番を、行動なしで1段進める。 */
-function stepSoloDummy(g: SoloGame) {
-  const side = 1 as Side;
-  if (g.phase === "finished" || g.actor !== side) return;
-  if (g.activeResolution) {
-    if (g.activeResolution.side !== side) return;
-    const prompt = getCurrentPrompt(g);
-    if (!prompt) advanceResolution(g);
-    else advanceResolution(g, autoSelectionForPrompt(g, g.activeResolution, prompt));
-    return;
-  }
-  if (pendingList(g).length > 0) {
-    autoResolvePending(g, side);
-    return;
-  }
-  switch (g.phase) {
-    case "mulligan":
-      confirmMulligan(g, side, []);
-      break;
-    case "normal":
-      endNormalPhase(g);
-      break;
-    case "liveSet":
-      finishLiveSet(g, side);
-      break;
-    case "performance":
-      autoPerformance(g, side);
-      break;
-    default:
-      break;
-  }
 }
 
 /** 1人回しモードの相手: カードを持たず、行動しないダミープレイヤー。 */
@@ -17678,193 +17341,6 @@ function SoloCardPager({
   );
 }
 
-/** AIシミュレーションの対戦記録（一覧・組み合わせごとの勝率・ログ全文・削除）。 */
-function SimRecordsView({ onBack }: { onBack: () => void }) {
-  const [records, setRecords] = useState<SimRecord[] | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void loadSimRecords().then((rows) => {
-      if (alive) setRecords(rows);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-  const when = (iso: string) =>
-    new Date(iso).toLocaleString("ja-JP", {
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  const resultText = (r: SimRecord["result"]) =>
-    r === "win" ? "勝ち" : r === "lose" ? "負け" : "引き分け";
-  const resultColor = (r: SimRecord["result"]) =>
-    r === "win" ? "text-[var(--good)]" : r === "lose" ? "text-[var(--bad)]" : "text-[var(--dim)]";
-  const opened = records?.find((r) => r.id === openId) ?? null;
-
-  if (opened) {
-    return (
-      <div className="min-w-0">
-        <button
-          type="button"
-          onClick={() => setOpenId(null)}
-          className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
-        >
-          ← 一覧へ戻る
-        </button>
-        <h2 className="mt-3 text-lg font-black">
-          <span className={resultColor(opened.result)}>{resultText(opened.result)}</span>
-          <span className="ml-2 text-sm font-bold text-[var(--dim)]">{when(opened.at)}</span>
-        </h2>
-        <p className="mt-1 text-sm">
-          自分「{opened.myDeck}」 vs 仮想敵「{opened.oppDeck}」
-        </p>
-        <p className="mt-0.5 text-xs text-[var(--dim)]">
-          自分は{opened.myFirst ? "先攻" : "後攻"} ／ {opened.turns}ターン
-        </p>
-        <ol className="mt-3 space-y-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs leading-relaxed">
-          {opened.log.map((line, i) => (
-            <li key={i} className="break-words">
-              {line}
-            </li>
-          ))}
-        </ol>
-      </div>
-    );
-  }
-
-  // デッキの組み合わせごとの成績（自分のデッキ × 仮想敵のデッキ）。
-  const combos = new Map<string, { my: string; opp: string; win: number; lose: number; draw: number }>();
-  for (const r of records ?? []) {
-    const key = `${r.myDeck}\u0000${r.oppDeck}`;
-    const c = combos.get(key) ?? { my: r.myDeck, opp: r.oppDeck, win: 0, lose: 0, draw: 0 };
-    c[r.result] += 1;
-    combos.set(key, c);
-  }
-
-  return (
-    <div className="min-w-0">
-      <button
-        type="button"
-        onClick={onBack}
-        className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-bold"
-      >
-        ← 戻る
-      </button>
-      <h2 className="mt-3 text-xl font-black">対戦記録</h2>
-      <p className="mt-1 text-xs text-[var(--dim)]">
-        AIシミュレーションの結果です。この端末のブラウザに保存されています。
-      </p>
-      {records === null ? (
-        <p className="mt-4 text-sm text-[var(--dim)]">読み込み中…</p>
-      ) : records.length === 0 ? (
-        <p className="mt-4 rounded-[var(--radius)] border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--dim)]">
-          まだ記録がありません。AIシミュレーションが終わると、自動で保存されます。
-        </p>
-      ) : (
-        <>
-          <h3 className="mt-4 text-sm font-black">デッキの組み合わせごとの勝率</h3>
-          <ul className="mt-1 space-y-1.5">
-            {[...combos.values()].map((c) => {
-              const total = c.win + c.lose + c.draw;
-              return (
-                <li
-                  key={`${c.my}|${c.opp}`}
-                  className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
-                >
-                  <p className="break-words text-sm font-bold">
-                    自分「{c.my}」 vs 仮想敵「{c.opp}」
-                  </p>
-                  <p className="mt-0.5 text-xs text-[var(--dim)]">
-                    {total}戦 {c.win}勝 {c.lose}敗
-                    {c.draw > 0 ? ` ${c.draw}分` : ""} ／ 勝率
-                    <strong className="ml-1 text-base text-[var(--text)]">
-                      {((c.win / total) * 100).toFixed(1)}%
-                    </strong>
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-          <h3 className="mt-4 text-sm font-black">記録の一覧（新しい順）</h3>
-          <ul className="mt-1 space-y-1.5">
-            {records.map((r) => (
-              <li
-                key={r.id}
-                className="flex items-stretch gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)]"
-              >
-                <button
-                  type="button"
-                  onClick={() => setOpenId(r.id)}
-                  className="min-w-0 flex-1 px-3 py-2 text-left"
-                >
-                  <p className="text-xs text-[var(--dim)]">{when(r.at)}</p>
-                  <p className="break-words text-sm font-bold">
-                    <span className={resultColor(r.result)}>{resultText(r.result)}</span>
-                    <span className="ml-2">
-                      自分「{r.myDeck}」 vs 仮想敵「{r.oppDeck}」
-                    </span>
-                  </p>
-                  <p className="text-xs text-[var(--dim)]">
-                    自分は{r.myFirst ? "先攻" : "後攻"} ／ {r.turns}ターン ／ タップでログを見る
-                  </p>
-                </button>
-                {confirmId === r.id ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void deleteSimRecord(r.id).then(() => {
-                        setRecords((rows) => (rows ?? []).filter((x) => x.id !== r.id));
-                        setConfirmId(null);
-                      });
-                    }}
-                    className="shrink-0 rounded-r-xl bg-[var(--bad)] px-3 text-xs font-black text-white"
-                  >
-                    削除する
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    aria-label="この記録を削除"
-                    onClick={() => setConfirmId(r.id)}
-                    className="shrink-0 px-3 text-xs font-bold text-[var(--dim)]"
-                  >
-                    削除
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** AIシミュレーションを複数回まとめて回しているときの進み具合と集計。 */
-interface BatchProgress {
-  myDeck: string;
-  oppDeck: string;
-  total: number;
-  done: number;
-  win: number;
-  lose: number;
-  draw: number;
-  /** 自動で進められず、記録しなかった回数。 */
-  failed: number;
-  turnsSum: number;
-  firstGames: number;
-  firstWin: number;
-  secondGames: number;
-  secondWin: number;
-  finished: boolean;
-  cancelled: boolean;
-}
-
 const SOLO_STORAGE_KEY = "loveca-solo-game-v1";
 // 旧版は戻る履歴を localStorage に入れていた。今は IndexedDB に入れるので、古い分は消す。
 const SOLO_HISTORY_KEY = "loveca-solo-history-v1";
@@ -18044,8 +17520,9 @@ function SoloPlay({
       const raw = localStorage.getItem(SOLO_STORAGE_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as SoloGame;
-      // 廃止した「対戦用」モードの途中データは読み込まない。
-      if ((parsed.config.mode as string | undefined) === "versus") return null;
+      // 削除したモード（対戦用・AIと対戦・AIシミュレーション）の途中データと、
+      // 相手（練習用ダミー）の番で止まっている古い1人回しデータは読み込まない。
+      if (!parsed.players[1]?.dummy || parsed.actor === 1) return null;
       // Fill fields added after this game was saved.
       for (const player of parsed.players) {
         player.cheerDrawnIcons = player.cheerDrawnIcons ?? 0;
@@ -18102,7 +17579,6 @@ function SoloPlay({
     (state.decks.find((d) => d.id === deckId && d.legal) ??
       state.decks.find((d) => d.legal))?.id ?? null;
   const [myDeckId, setMyDeckId] = useState<number | null>(initialLegalDeckId);
-  const [oppDeckId, setOppDeckId] = useState<number | null>(initialLegalDeckId);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [sheet, setSheet] = useState<SoloSelection | null>(null);
   const [listZone, setListZone] = useState<{
@@ -18146,44 +17622,24 @@ function SoloPlay({
   } | null>(null);
   // エールでめくれたカードは画面中央に出す。詳細はボタンから確認する。
   const [cheerCenterSide, setCheerCenterSide] = useState<Side | null>(null);
-  // 開始画面で選ぶモード（対戦中は game.config.mode が正）。
-  const [setupMode, setSetupMode] = useState<SoloMode>("solo");
-  const [showRecords, setShowRecords] = useState(false);
-  // AIシミュレーションを「まとめて」回す回数と、その進み具合。
-  const [simCount, setSimCount] = useState(10);
-  const [batch, setBatch] = useState<BatchProgress | null>(null);
-  const batchCancelRef = useRef(false);
-  // AIの自動アクションで増えたログを、行動単位で確認するための表示。
-  const [feed, setFeed] = useState<{ title: string; lines: string[] } | null>(
-    null,
-  );
-  // AIシミュレーションの自動進行ON/OFFと、停止検知。
-  const [simRunning, setSimRunning] = useState(true);
-  const simStallRef = useRef(0);
-  const simDoneRef = useRef(false);
   const cheerSignatureRef = useRef<string | null>(null);
   const myDeckPreloadQuery = useQuery({
     queryKey: ["solo-deck-preload", myDeckId],
     queryFn: () => api.getDeck({ id: myDeckId as number }),
     enabled: myDeckId !== null && !game,
   });
-  const oppDeckPreloadQuery = useQuery({
-    queryKey: ["solo-deck-preload", oppDeckId],
-    queryFn: () => api.getDeck({ id: oppDeckId as number }),
-    enabled: oppDeckId !== null && !game,
-  });
 
-  // 選択中の両デッキの画像を対戦前から先読みしておく。対戦中に
+  // 選択中のデッキの画像を対戦前から先読みしておく。対戦中に
   // 引いた・めくれたカードで画像待ちが起きないようにするため。
   useEffect(() => {
-    for (const query of [myDeckPreloadQuery, oppDeckPreloadQuery]) {
+    for (const query of [myDeckPreloadQuery]) {
       const entries = query.data?.entries;
       if (entries) {
         preloadCardImages(entries.map((e) => e.card.id), "small");
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [myDeckPreloadQuery.data, oppDeckPreloadQuery.data]);
+  }, [myDeckPreloadQuery.data]);
 
   useEffect(() => {
     gameRef.current = game;
@@ -18196,7 +17652,7 @@ function SoloPlay({
   }, [game]);
 
   // カットイン（画面を横切る帯）。ターン開始・ライブフェイズ開始・能力発動の3種類。
-  // 再読み込み・戻る・AIシミュレーションでは出さない。
+  // 再読み込み・戻るでは出さない。
   const [cutIn, setCutIn] = useState<{
     key: string;
     top: string;
@@ -18235,7 +17691,7 @@ function SoloPlay({
       const key = `${game.turn}-${game.actor}`;
       if (liveCutKeyRef.current === key) return;
       liveCutKeyRef.current = key;
-      if (suppressed || soloModeOf(game) === "sim") return;
+      if (suppressed) return;
       showCutIn(
         { top: `TURN ${game.turn}`, label: `${sideLabel(game, game.actor)}のライブフェイズ`, tone: "live" },
         1400,
@@ -18247,7 +17703,7 @@ function SoloPlay({
     const seq = turnSeq(game);
     if (seq <= cutInMaxSeqRef.current) return;
     cutInMaxSeqRef.current = seq;
-    if (suppressed || soloModeOf(game) === "sim") return;
+    if (suppressed) return;
     showCutIn(
       { top: `TURN ${game.turn}`, label: `${sideLabel(game, game.actor)}のターン`, tone: "turn" },
       1600,
@@ -18262,7 +17718,7 @@ function SoloPlay({
     (label: string, run: () => void) => {
       if (abilityBusyRef.current) return;
       const g = gameRef.current;
-      if (!g || soloModeOf(g) === "sim") {
+      if (!g) {
         run();
         return;
       }
@@ -18324,7 +17780,7 @@ function SoloPlay({
     const g = gameRef.current;
     // 自分の番になったら、成功ライブに置くカードの確認ポップアップを自動で開く。
     setSuccessPickOpen(
-      judgmentPendingSide !== undefined && !!g && !isAiControlled(g, judgmentPendingSide),
+      judgmentPendingSide !== undefined && !!g && !g.players[judgmentPendingSide].dummy,
     );
   }, [judgmentPendingSide, game?.turn]);
 
@@ -18349,15 +17805,6 @@ function SoloPlay({
   }, [resolutionSourceId]);
   useEffect(() => {
     if (!game || !sheet || sheet.zone === "energy") return;
-    // AI対戦で相手が裏向きにセットしたライブは右パネルにも出さない。
-    if (
-      sheet.zone === "liveZone" &&
-      sheet.side === 1 &&
-      soloModeOf(game) === "ai"
-    ) {
-      const slot = game.players[1].liveZone.find((s) => s.uid === sheet.uid);
-      if (slot && !slot.faceUp) return;
-    }
     const card = findInZone(game.players[sheet.side], sheet.zone, sheet.uid);
     if (card) setInspectCardId(card.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -18406,7 +17853,6 @@ function SoloPlay({
     if (milled.length > 0) setMilledQueue((q) => [...q, ...milled]);
     // ライブ判定の結果（成功ならスコア、失敗なら不足要素）をポップアップで見せる。
     for (const side of [0, 1] as Side[]) {
-      if (isAiControlled(current, side)) continue;
       if (current.players[side].dummy) continue;
       const summary = perfSummaryOf(current, next, side);
       if (summary) setPerfPopup(summary);
@@ -18465,7 +17911,7 @@ function SoloPlay({
     }
     const prev = stageUidsRef.current;
     stageUidsRef.current = current;
-    if (!prev || game.phase === "mulligan" || soloModeOf(game) === "sim") return;
+    if (!prev || game.phase === "mulligan") return;
     const entered = [...current].filter((uid) => !prev.has(uid));
     if (entered.length === 0) return;
     setEnterFx(new Set(entered));
@@ -18486,7 +17932,7 @@ function SoloPlay({
     }
     const prev = handUidsRef.current;
     handUidsRef.current = current;
-    if (!prev || game.phase === "mulligan" || soloModeOf(game) === "sim") return;
+    if (!prev || game.phase === "mulligan") return;
     if (drawSuppressRef.current) {
       drawSuppressRef.current = false; // 戻る直後
       return;
@@ -18556,324 +18002,9 @@ function SoloPlay({
     return () => clearTimeout(timer);
   }, [game, apply, beginAbility]);
 
-  // AIの自動アクションは、実行で増えたログ行をそのまま「行動の記録」
-  // として残し、相手が何をしたかを行動単位で確認できるようにする。
-  const runAutoWithFeed = useCallback(
-    (title: string, fn: (g: SoloGame) => void) => {
-      const before = gameRef.current?.log.length ?? 0;
-      if (apply(fn)) {
-        const lines = (gameRef.current?.log ?? []).slice(before);
-        if (lines.length > 0) setFeed({ title, lines });
-      }
-    },
-    [apply],
-  );
-
-  // 1人回しモード: ダミー（相手側）の番は自動で進める。自分の能力解決や
-  // 自分が選ぶ必要のある手順が割り込んでいる間は進めない。
-  const soloDummyReady = (g: SoloGame): boolean => {
-    if (soloModeOf(g) !== "solo" || g.phase === "finished" || g.actor !== 1) {
-      return false;
-    }
-    if (g.activeResolution) {
-      if (g.activeResolution.side !== 1) return false;
-      const prompt = getCurrentPrompt(g);
-      if (prompt) {
-        if (prompt.kind === "selectEnter" && prompt.side !== 1) return false;
-        if (
-          (prompt.kind === "selectCards" ||
-            prompt.kind === "selectMembers" ||
-            prompt.kind === "selectArea" ||
-            prompt.kind === "choice" ||
-            prompt.kind === "optional") &&
-          prompt.ownerSide !== undefined &&
-          prompt.ownerSide !== 1
-        ) {
-          return false;
-        }
-      }
-      return true;
-    }
-    if (pendingList(g).length > 0) return priorityPendingSide(g) === 1;
-    return (
-      g.phase === "mulligan" ||
-      g.phase === "normal" ||
-      g.phase === "liveSet" ||
-      g.phase === "performance"
-    );
-  };
-  useEffect(() => {
-    if (!game || !soloDummyReady(game)) return;
-    const timer = setTimeout(() => {
-      apply((x) => stepSoloDummy(x));
-    }, 600);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, apply]);
-
-  // AIと対戦: 相手（AI）の番と、相手の能力解決・判定の選択は自動で進める。
-  // 自分が選ぶ手順には割り込まない。進まない状態が続いたら自動をやめる
-  // （画面の「相手…自動」ボタンで手動で進められる）。
-  const aiOppReady = (g: SoloGame): boolean => {
-    if (soloModeOf(g) !== "ai" || g.phase === "finished") return false;
-    if (g.activeResolution) {
-      if (g.activeResolution.side !== 1) return false;
-      const prompt = getCurrentPrompt(g);
-      if (prompt) {
-        if (prompt.kind === "selectEnter" && prompt.side !== 1) return false;
-        if (
-          (prompt.kind === "selectCards" ||
-            prompt.kind === "selectMembers" ||
-            prompt.kind === "selectArea" ||
-            prompt.kind === "choice" ||
-            prompt.kind === "optional") &&
-          prompt.ownerSide !== undefined &&
-          prompt.ownerSide !== 1
-        ) {
-          return false;
-        }
-      }
-      return true;
-    }
-    if (pendingList(g).length > 0) return priorityPendingSide(g) === 1;
-    if (g.phase === "judgment") return g.judgment?.pending[0] === 1;
-    return (
-      g.actor === 1 &&
-      (g.phase === "mulligan" ||
-        g.phase === "normal" ||
-        g.phase === "liveSet" ||
-        g.phase === "performance")
-    );
-  };
-  const aiOppStallRef = useRef({ sig: "", n: 0 });
-  useEffect(() => {
-    if (!game || !aiOppReady(game)) return;
-    const sig = simSignature(game);
-    if (aiOppStallRef.current.sig === sig && aiOppStallRef.current.n >= 3) return;
-    const timer = setTimeout(() => {
-      const before = gameRef.current ? simSignature(gameRef.current) : sig;
-      apply((x) => stepAiSimulation(x), true);
-      const after = gameRef.current;
-      if (!after || simSignature(after) === before) {
-        const st = aiOppStallRef.current;
-        aiOppStallRef.current = { sig: before, n: st.sig === before ? st.n + 1 : 1 };
-      }
-    }, 700);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, apply]);
-
-  // AIシミュレーション: 一定間隔でAIの手を1つずつ進める。状態が
-  // 変わらない手が続いたら自動進行を止めて知らせる（無限ループ防止）。
-  const simSignature = (g: SoloGame): string =>
-    [
-      g.log.length,
-      g.turn,
-      g.phase,
-      g.actor,
-      g.perfStep,
-      pendingList(g).length,
-      g.activeResolution
-        ? `${g.activeResolution.pendingId}:${g.activeResolution.stepIndex}:${g.activeResolution.steps.length}`
-        : "",
-      g.players[0].success.length,
-      g.players[1].success.length,
-      g.players[0].hand.length,
-      g.players[1].hand.length,
-    ].join("|");
-  useEffect(() => {
-    if (
-      !game ||
-      soloModeOf(game) !== "sim" ||
-      !simRunning ||
-      game.phase === "finished"
-    ) {
-      return;
-    }
-    const before = simSignature(game);
-    const timer = setTimeout(() => {
-      const ok = apply((x) => stepAiSimulation(x));
-      const after = gameRef.current;
-      if (!ok || !after || simSignature(after) === before) {
-        simStallRef.current += 1;
-        if (simStallRef.current >= 3) {
-          setSimRunning(false);
-          setNotice(
-            "AIが自動で進められない手順のため一時停止しました。ログで進行を確認してください。",
-          );
-        }
-      } else {
-        simStallRef.current = 0;
-      }
-    }, 1200);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, simRunning, apply]);
-
-  // AIシミュレーションが終わったら、結果サマリーを一度だけ出す。
-  useEffect(() => {
-    if (
-      !game ||
-      soloModeOf(game) !== "sim" ||
-      game.phase !== "finished" ||
-      simDoneRef.current
-    ) {
-      return;
-    }
-    simDoneRef.current = true;
-    const [a, b] = game.players;
-    {
-      const text = game.log.join("\n");
-      let hash = 5381;
-      for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
-      void saveSimRecord({
-        // 同じ試合を（再読み込みなどで）二重に保存しないよう、ログの中身から決める。
-        id: `sim-${hash.toString(36)}-${game.log.length}-${game.turn}`,
-        at: new Date().toISOString(),
-        myDeck: a.deckName,
-        oppDeck: b.deckName,
-        myFirst: game.first === 0,
-        result: game.winner === "draw" ? "draw" : game.winner === 0 ? "win" : "lose",
-        turns: game.turn,
-        log: [...game.log],
-      });
-    }
-    setFeed({
-      title: "AIシミュレーション結果",
-      lines: [
-        game.winner === "draw"
-          ? "結果: 引き分け"
-          : `結果: ${SIDE_NAMES[game.winner as Side]}の勝利（成功ライブ3枚）`,
-        `ターン数: ${game.turn}`,
-        `自分「${a.deckName}」成功ライブ${a.success.length}枚 / 相手「${b.deckName}」成功ライブ${b.success.length}枚`,
-        "この結果は対戦記録に保存しました（モード選択画面の「対戦記録を見る」）。",
-      ],
-    });
-  }, [game]);
-
-  // 画面を見せずにAIシミュレーションを count 回続けて回し、1試合ごとに記録する。
-  const runBatch = async (config: SoloConfig, count: number) => {
-    const illegal = [config.myDeckId, config.oppDeckId]
-      .map((id) => state.decks.find((d) => d.id === id))
-      .find((d) => !d || !d.legal);
-    if (illegal !== undefined) {
-      setNotice("構築条件を満たしていないデッキは選択できません。");
-      return;
-    }
-    setNotice("");
-    batchCancelRef.current = false;
-    const sleep0 = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-    try {
-      const mine = await api.getDeck({ id: config.myDeckId });
-      const opp = await api.getDeck({ id: config.oppDeckId });
-      const progress: BatchProgress = {
-        myDeck: mine.deck.name,
-        oppDeck: opp.deck.name,
-        total: count,
-        done: 0,
-        win: 0,
-        lose: 0,
-        draw: 0,
-        failed: 0,
-        turnsSum: 0,
-        firstGames: 0,
-        firstWin: 0,
-        secondGames: 0,
-        secondWin: 0,
-        finished: false,
-        cancelled: false,
-      };
-      setBatch({ ...progress });
-      for (let n = 0; n < count; n += 1) {
-        if (batchCancelRef.current) {
-          progress.cancelled = true;
-          break;
-        }
-        let record: SimRecord | null = null;
-        try {
-          const a = buildPlayer(mine.deck.name, mine.entries);
-          const b = buildPlayer(opp.deck.name, opp.entries);
-          const first: Side = Math.random() < 0.5 ? 0 : 1;
-          const g: SoloGame = {
-            config: { ...config, mode: "sim" },
-            players: [a.player, b.player],
-            first,
-            turn: 1,
-            phase: "mulligan",
-            actor: first,
-            perfStep: "reveal",
-            judgment: null,
-            winner: null,
-            bladeHeartMissing: a.bladeHeartMissing || b.bladeHeartMissing,
-            log: [],
-            pendingAbilities: [],
-            activeResolution: null,
-            abilitySeq: 0,
-          };
-          soloLog(g, `AIシミュレーション開始: 自分「${mine.deck.name}」 vs 仮想敵「${opp.deck.name}」（両側ともAIが操作）`);
-          soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
-          for (const side of [0, 1] as Side[]) drawCards(g, side, 6, "初手");
-          soloLog(g, `${sideLabel(g, first)}のマリガン（任意枚数を戻せます）`);
-          let stall = 0;
-          for (let step = 0; step < 6000 && g.phase !== "finished"; step += 1) {
-            const before = simSignature(g);
-            stepAiSimulation(g);
-            if (simSignature(g) === before) {
-              stall += 1;
-              if (stall >= 3) break;
-            } else {
-              stall = 0;
-            }
-          }
-          if (g.phase === "finished") {
-            record = {
-              id: `sim-${Date.now().toString(36)}-${n}-${Math.random().toString(36).slice(2, 7)}`,
-              at: new Date().toISOString(),
-              myDeck: mine.deck.name,
-              oppDeck: opp.deck.name,
-              myFirst: first === 0,
-              result: g.winner === "draw" ? "draw" : g.winner === 0 ? "win" : "lose",
-              turns: g.turn,
-              log: [...g.log],
-            };
-          }
-        } catch {
-          record = null;
-        }
-        if (record) {
-          await saveSimRecord(record);
-          progress[record.result] += 1;
-          progress.turnsSum += record.turns;
-          if (record.myFirst) {
-            progress.firstGames += 1;
-            if (record.result === "win") progress.firstWin += 1;
-          } else {
-            progress.secondGames += 1;
-            if (record.result === "win") progress.secondWin += 1;
-          }
-        } else {
-          progress.failed += 1;
-        }
-        progress.done = n + 1;
-        setBatch({ ...progress });
-        await sleep0();
-      }
-      progress.finished = true;
-      setBatch({ ...progress });
-    } catch (e) {
-      setBatch(null);
-      setNotice(e instanceof Error ? e.message : "シミュレーションを始められませんでした");
-    }
-  };
-
-  const startGame = useCallback(async (config: SoloConfig) => {
-    const mode: SoloMode = config.mode ?? "ai";
-    const deckIds =
-      mode === "solo" ? [config.myDeckId] : [config.myDeckId, config.oppDeckId];
-    const illegal = deckIds
-      .map((id) => state.decks.find((d) => d.id === id))
-      .find((d) => !d || !d.legal);
-    if (illegal !== undefined) {
+  const startGame = useCallback(async (myId: number) => {
+    const deck = state.decks.find((d) => d.id === myId);
+    if (!deck || !deck.legal) {
       setNotice(
         "構築条件を満たしていないデッキは選択できません。",
       );
@@ -18881,27 +18012,20 @@ function SoloPlay({
     }
     setStarting(true);
     setNotice("");
-    setFeed(null);
-    setSimRunning(true);
-    simStallRef.current = 0;
-    simDoneRef.current = false;
     try {
-      const mine = await api.getDeck({ id: config.myDeckId });
-      const opp =
-        mode === "solo" ? null : await api.getDeck({ id: config.oppDeckId });
-      // 両デッキ全カードの小サムネイルを先読み（生成も含む）。
+      const mine = await api.getDeck({ id: myId });
+      // デッキ全カードの小サムネイルを先読み（生成も含む）。
       preloadCardImages(
-        [...mine.entries, ...(opp?.entries ?? [])].map((e) => e.card.id),
+        mine.entries.map((e) => e.card.id),
         "small",
       );
       const a = buildPlayer(mine.deck.name, mine.entries);
-      const b = opp
-        ? buildPlayer(opp.deck.name, opp.entries)
-        : { player: buildDummyPlayer(), bladeHeartMissing: false, energyPadded: 0 };
-      // 1人回しは練習用なので先攻は常に自分。それ以外はランダム。
-      const first: Side = mode === "solo" ? 0 : Math.random() < 0.5 ? 0 : 1;
+      // 相手はカードを持たないダミー（効果の対象としてだけ存在し、番は持たない）。
+      const b = { player: buildDummyPlayer(), bladeHeartMissing: false, energyPadded: 0 };
+      // 1人回しは練習用なので先攻は常に自分。
+      const first: Side = 0;
       const g: SoloGame = {
-        config: { ...config, mode },
+        config: { myDeckId: myId, mode: "solo" },
         players: [a.player, b.player],
         first,
         turn: 1,
@@ -18910,27 +18034,16 @@ function SoloPlay({
         perfStep: "reveal",
         judgment: null,
         winner: null,
-        bladeHeartMissing: a.bladeHeartMissing || b.bladeHeartMissing,
+        bladeHeartMissing: a.bladeHeartMissing,
         log: [],
         pendingAbilities: [],
         activeResolution: null,
         abilitySeq: 0,
       };
-      if (mode === "solo") {
-        soloLog(g, `1人回し開始: 自分「${mine.deck.name}」の練習（相手は行動しません）`);
-        soloLog(g, "先攻は自分です。自分のターンを繰り返し回せます");
-      } else if (mode === "sim") {
-        soloLog(g, `AIシミュレーション開始: 自分「${mine.deck.name}」 vs 仮想敵「${opp?.deck.name ?? ""}」（両側ともAIが操作）`);
-        soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
-      } else {
-        soloLog(g, `AIと対戦開始: 自分「${mine.deck.name}」 vs 相手「${opp?.deck.name ?? ""}」（相手はAIが操作）`);
-        soloLog(g, `先攻は${SIDE_NAMES[first]}（ランダム決定）`);
-      }
+      soloLog(g, `1人回し開始: 自分「${mine.deck.name}」の練習`);
+      soloLog(g, "自分のターンだけを続けて回します（相手のターンはありません）");
       if (a.energyPadded > 0) {
         soloLog(g, `自分のエネルギーが12枚未満のため、同じエネルギーカードで${a.energyPadded}枚補充`);
-      }
-      if (b.energyPadded > 0) {
-        soloLog(g, `相手のエネルギーが12枚未満のため、同じエネルギーカードで${b.energyPadded}枚補充`);
       }
       for (const s of [0, 1] as Side[]) {
         if (g.players[s].dummy) continue;
@@ -18980,10 +18093,7 @@ function SoloPlay({
       case "judgment":
         return "ライブ勝敗判定";
       case "finished":
-        if (soloModeOf(g) === "solo") return "目標達成（成功ライブ3枚）";
-        return g.winner === "draw"
-          ? "引き分け"
-          : `${SIDE_NAMES[g.winner as Side]}の勝利！`;
+        return "目標達成（成功ライブ3枚）";
     }
   };
 
@@ -19871,76 +18981,7 @@ function SoloPlay({
   };
 
   const renderPhaseActions = (g: SoloGame) => {
-    const mode = soloModeOf(g);
-    const autoOpp = isAiControlled(g, g.actor);
-    if (mode === "sim") {
-      // AIシミュレーション: 自動進行の制御だけを出す。進行そのものは
-      // ドライバが1手ずつ進め、各手はログに残る。
-      return (
-        <>
-          <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-            {g.phase === "finished"
-              ? "シミュレーション終了"
-              : simRunning
-                ? "AIが対戦中（1手ずつ自動進行）"
-                : "一時停止中"}
-          </p>
-          {g.phase !== "finished" && (
-            <>
-              {!simRunning && (
-                <button
-                  type="button"
-                  className={subButtonClass}
-                  onClick={() => apply((x) => stepAiSimulation(x))}
-                >
-                  1手進める
-                </button>
-              )}
-              <button
-                type="button"
-                className={primaryButtonClass}
-                aria-pressed={simRunning}
-                onClick={() => {
-                  simStallRef.current = 0;
-                  setSimRunning((v) => !v);
-                }}
-              >
-                {simRunning ? "一時停止" : "再開"}
-              </button>
-            </>
-          )}
-        </>
-      );
-    }
-    if (
-      mode === "solo" &&
-      g.actor === 1 &&
-      !g.activeResolution &&
-      pendingList(g).length === 0
-    ) {
-      return (
-        <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-          相手（練習用）は自動で進みます
-        </p>
-      );
-    }
     if (g.activeResolution) {
-      if (isAiControlled(g, g.activeResolution.side)) {
-        const resSide = g.activeResolution.side;
-        return (
-          <button
-            type="button"
-            className={primaryButtonClass}
-            onClick={() =>
-              runAutoWithFeed(`${SIDE_NAMES[resSide]}の行動`, (x) =>
-                autoResolvePending(x, resSide),
-              )
-            }
-          >
-            {SIDE_NAMES[resSide]}能力を自動解決
-          </button>
-        );
-      }
       // 盤面選択の確定ボタンは盤面を隠さない中央バーに置く。
       const boardPrompt = boardPromptOf(g);
       if (!boardPrompt) return null;
@@ -20020,32 +19061,9 @@ function SoloPlay({
       return null;
     }
     if (pendingList(g).length > 0) {
-      const priority = priorityPendingSide(g);
-      if (priority !== null && isAiControlled(g, priority)) {
-        return (
-          <button
-            type="button"
-            className={primaryButtonClass}
-            onClick={() =>
-              runAutoWithFeed(`${SIDE_NAMES[priority]}の行動`, (x) =>
-                autoResolvePending(x, priority),
-              )
-            }
-          >
-            {SIDE_NAMES[priority]}能力を自動解決
-          </button>
-        );
-      }
       return null;
     }
     if (g.phase === "mulligan") {
-      if (autoOpp) {
-        return (
-          <button type="button" className={primaryButtonClass} onClick={() => runAutoWithFeed("相手の行動", (x) => autoMulligan(x, 1))}>
-            相手マリガン自動
-          </button>
-        );
-      }
       return (
         <>
           <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
@@ -20064,23 +19082,9 @@ function SoloPlay({
       );
     }
     if (g.phase === "normal") {
-      if (autoOpp) {
-        return (
-          <button type="button" className={primaryButtonClass} onClick={() => runAutoWithFeed("相手の行動", (x) => autoNormalPhase(x, 1))}>
-            相手メイン自動
-          </button>
-        );
-      }
       return renderMainActions(g);
     }
     if (g.phase === "liveSet") {
-      if (autoOpp) {
-        return (
-          <button type="button" className={primaryButtonClass} onClick={() => runAutoWithFeed("相手の行動", (x) => autoLiveSet(x, 1))}>
-            相手セット自動
-          </button>
-        );
-      }
       const setCount = g.players[g.actor].liveZone.length;
       return (
         <>
@@ -20098,13 +19102,6 @@ function SoloPlay({
       );
     }
     if (g.phase === "performance") {
-      if (autoOpp && g.perfStep !== "done") {
-        return (
-          <button type="button" className={primaryButtonClass} onClick={() => runAutoWithFeed("相手の行動", (x) => autoPerformanceStep(x, 1))}>
-            相手パフォーマンス自動
-          </button>
-        );
-      }
       const p = g.players[g.actor];
       void p;
       if (g.perfStep === "reveal") {
@@ -20155,7 +19152,7 @@ function SoloPlay({
       }
       return (
         <button type="button" className={primaryButtonClass} onClick={() => apply((x) => endPerformance(x))}>
-          {g.actor === g.first ? "後攻へ" : "勝敗判定へ"}
+          {g.actor === g.first && !hasNoTurn(g, otherSide(g.actor)) ? "後攻へ" : "勝敗判定へ"}
         </button>
       );
     }
@@ -20167,13 +19164,6 @@ function SoloPlay({
         return (
           <button type="button" className={primaryButtonClass} onClick={() => apply((x) => finishTurn(x))}>
             ターン終了
-          </button>
-        );
-      }
-      if (isAiControlled(g, pendingSide)) {
-        return (
-          <button type="button" className={primaryButtonClass} onClick={() => runAutoWithFeed(`${SIDE_NAMES[pendingSide]}の行動`, (x) => autoJudgmentChoice(x, pendingSide))}>
-            {SIDE_NAMES[pendingSide]}成功移動自動
           </button>
         );
       }
@@ -20205,7 +19195,7 @@ function SoloPlay({
           type="button"
           className={primaryButtonClass}
           disabled={starting}
-          onClick={() => void startGame(g.config)}
+          onClick={() => void startGame(g.config.myDeckId)}
         >
           もう一度同じデッキで対戦
         </button>
@@ -20230,9 +19220,8 @@ function SoloPlay({
   const renderPlayer = (g: SoloGame, side: Side) => {
     const p = g.players[side];
     const isActor = g.actor === side && g.phase !== "finished";
-    // 手札と裏向きセットを隠すのはAI対戦の相手側だけ。対戦用（両側手動）と
-    // AIシミュレーション（観戦）では両側とも表向きで確認できる。
-    const hideHand = side === 1 && soloModeOf(g) === "ai";
+    // 1人回しでは手札を隠す相手はいない。
+    const hideHand = false;
     const selecting = isActor && g.phase === "mulligan";
     const judgmentPick =
       g.phase === "judgment" && g.judgment?.pending[0] === side;
@@ -20263,11 +19252,7 @@ function SoloPlay({
             className="absolute right-0 top-1 z-30 flex h-6 w-6 min-h-0 items-center justify-center rounded-full bg-[var(--accent)] text-xs font-black text-[var(--on-accent)] shadow ring-2 ring-white/70"
             onClick={(e) => {
               e.stopPropagation();
-              if (isAiControlled(g, side)) {
-                runAutoWithFeed(`${SIDE_NAMES[side]}の行動`, (x) =>
-                  autoResolvePending(x, side),
-                );
-              } else if (auto) {
+              if (auto) {
                 beginAbility(abilityLabelOf(pendingItem), () =>
                   apply((x) => startResolution(x, pendingItem)),
                 );
@@ -20287,7 +19272,6 @@ function SoloPlay({
       }
       if (zone !== "stage" && zone !== "hand" && zone !== "waiting") return null;
       if (g.phase !== "normal" || g.actor !== side) return null;
-      if (isAiControlled(g, side)) return null;
       const legal = parsedAbilities(card).filter(
         (ability) =>
           ability.triggers.includes("activated") &&
@@ -21487,7 +20471,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
   // タップして選び、確定ボタンは右下に置く。
   const renderMulliganScreen = (g: SoloGame) => {
     if (g.phase !== "mulligan" || g.activeResolution) return null;
-    if (isAiControlled(g, g.actor)) return null;
     const p = g.players[g.actor];
     // 一人回しの相手（練習用・手札なし）のマリガンでは画面を出さない。
     if (p.dummy) return null;
@@ -21787,7 +20770,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
     if (!successPickOpen || g.phase !== "judgment") return null;
     const pendingSide = g.judgment?.pending[0];
     if (pendingSide === undefined) return null;
-    if (isAiControlled(g, pendingSide)) return null;
     const p = g.players[pendingSide];
     const score = g.judgment?.scores[pendingSide];
     return (
@@ -21918,46 +20900,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
         {label}
       </button>
     );
-    // AI対戦で相手が裏向きにセットしたライブは、公開まで中身を見せない。
-    // 対戦用・1人回し・AIシミュレーションではセットしたライブを
-    // タップして中身を確認できる（このシートがその確認画面になる）。
-    const liveHidden =
-      sheet.zone === "liveZone" &&
-      liveSlot !== null &&
-      !liveSlot.faceUp &&
-      sheet.side === 1 &&
-      soloModeOf(g) === "ai";
-    if (liveHidden) {
-      return (
-        <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label="裏向きにセットされたカード"
-          onClick={() => setSheet(null)}
-        >
-          <div
-            className="w-full max-w-lg rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-black">裏向きにセットされたカード</p>
-              <button
-                type="button"
-                aria-label="閉じる"
-                className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
-                onClick={() => setSheet(null)}
-              >
-                ✕
-              </button>
-            </div>
-            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-              相手がセットしたカードは、ライブ公開まで中身を確認できません。
-            </p>
-          </div>
-        </div>
-      );
-    }
     return (
       <div
         className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center"
@@ -22918,92 +21860,11 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
     const deckOptions = state.decks;
     const summaryOf = (id: number | null) =>
       deckOptions.find((d) => d.id === id) ?? null;
-    if (batch) {
-      const b = batch;
-      const played = b.win + b.lose + b.draw;
-      const pct = (n: number, d: number) => (d > 0 ? `${((n / d) * 100).toFixed(1)}%` : "—");
-      return (
-        <div className="min-w-0">
-          <h2 className="text-xl font-black">AIシミュレーション</h2>
-          <p className="mt-1 break-words text-sm">
-            自分「{b.myDeck}」 vs 仮想敵「{b.oppDeck}」
-          </p>
-          <div className="mt-4 space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-            <p className="text-sm font-black">
-              {b.finished
-                ? b.cancelled
-                  ? `中止しました（${b.done}/${b.total}回まで）`
-                  : `${b.total}回の対戦が終わりました`
-                : `対戦中… ${b.done}/${b.total}回`}
-            </p>
-            <div className="h-2 overflow-hidden rounded-full bg-[var(--surface2)]">
-              <div
-                className="h-full bg-[var(--accent)] transition-all"
-                style={{ width: `${(b.done / b.total) * 100}%` }}
-              />
-            </div>
-            <p className="text-sm">
-              <strong className="text-2xl">{pct(b.win, played)}</strong>
-              <span className="ml-2 text-[var(--dim)]">
-                勝率（{b.win}勝 {b.lose}敗{b.draw > 0 ? ` ${b.draw}分` : ""}）
-              </span>
-            </p>
-            <ul className="space-y-1 text-xs text-[var(--dim)]">
-              <li>先攻のとき: {pct(b.firstWin, b.firstGames)}（{b.firstWin}勝 / {b.firstGames}戦）</li>
-              <li>後攻のとき: {pct(b.secondWin, b.secondGames)}（{b.secondWin}勝 / {b.secondGames}戦）</li>
-              <li>1試合の平均ターン数: {played > 0 ? (b.turnsSum / played).toFixed(1) : "—"}</li>
-              {b.failed > 0 && (
-                <li>自動で進められず、記録しなかった試合: {b.failed}回</li>
-              )}
-            </ul>
-            <p className="text-xs leading-relaxed text-[var(--dim)]">
-              1試合ごとに、対戦記録へ保存しています。
-            </p>
-          </div>
-          <div className="mt-3 flex gap-2">
-            {!b.finished ? (
-              <button
-                type="button"
-                onClick={() => {
-                  batchCancelRef.current = true;
-                }}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-2.5 text-sm font-black"
-              >
-                中止する
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBatch(null);
-                    setShowRecords(true);
-                  }}
-                  className="flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] py-2.5 text-sm font-black"
-                >
-                  対戦記録を見る
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBatch(null)}
-                  className="flex-1 rounded-xl bg-[var(--accent)] py-2.5 text-sm font-black text-[var(--on-accent)]"
-                >
-                  閉じる
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      );
-    }
-    if (showRecords) {
-      return <SimRecordsView onBack={() => setShowRecords(false)} />;
-    }
     return (
       <div className="min-w-0">
         <h2 className="text-xl font-black">一人回し</h2>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-          デッキを回して練習・対戦・検証ができます。成功ライブ3枚で勝利です。
+          デッキを回して練習できます。成功ライブ3枚で勝利です。
         </p>
         {notice && (
           <p className="mt-3 rounded-lg bg-[var(--surface2)] px-3 py-2 text-sm font-bold text-[var(--bad)]" role="alert">
@@ -23021,61 +21882,10 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
               {deckOptions.every((d) => !d.legal) &&
                 " 条件を満たすデッキがありません。"}
             </p>
-            <div>
-              <span className="text-sm font-black">モード</span>
-              <div
-                className="mt-1 grid grid-cols-3 gap-2"
-                role="group"
-                aria-label="一人回しのモードを選ぶ"
-              >
-                {(
-                  [
-                    ["solo", "1人回し", "自分のデッキだけを回す練習"],
-                    ["ai", "AIと対戦", "自分 vs AIで対戦"],
-                    ["sim", "AIシミュレーション", "AI同士で対戦し、勝敗とログを記録"],
-                  ] as Array<[SoloMode, string, string]>
-                ).map(([value, label, desc]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={setupMode === value}
-                    onClick={() => setSetupMode(value)}
-                    className={`flex min-w-0 flex-col items-start rounded-xl border px-2 py-2.5 text-left ${
-                      setupMode === value
-                        ? "border-[var(--accent)] bg-[var(--accent)]/10"
-                        : "border-[var(--border)] bg-[var(--surface)]"
-                    }`}
-                  >
-                    <span className="block w-full break-words text-[13px] font-black leading-tight sm:text-sm">
-                      {label}
-                    </span>
-                    <span className="mt-1 block w-full break-words text-[10px] leading-snug text-[var(--dim)] sm:text-xs">
-                      {desc}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowRecords(true)}
-                className="mt-2 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] py-2 text-sm font-bold"
-              >
-                対戦記録を見る
-              </button>
-            </div>
             {(
-              [
-                ["自分のデッキ", myDeckId, setMyDeckId],
-                ...(setupMode === "solo"
-                  ? []
-                  : [
-                      [
-                        setupMode === "sim" ? "仮想敵のデッキ" : "相手のデッキ（AIが使う）",
-                        oppDeckId,
-                        setOppDeckId,
-                      ],
-                    ]),
-              ] as Array<[string, number | null, (id: number | null) => void]>
+              [["自分のデッキ", myDeckId, setMyDeckId]] as Array<
+                [string, number | null, (id: number | null) => void]
+              >
             ).map(([label, value, setter]) => {
               const summary = summaryOf(value);
               return (
@@ -23105,67 +21915,19 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                 </label>
               );
             })}
-            {setupMode === "sim" && (
-              <div>
-                <span className="text-sm font-black">対戦の回数（勝率を出すなら10回以上）</span>
-                <div className="mt-1 grid grid-cols-4 gap-2" role="group" aria-label="シミュレーションの回数を選ぶ">
-                  {[1, 10, 50, 100].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-pressed={simCount === n}
-                      onClick={() => setSimCount(n)}
-                      className={`rounded-xl border py-2 text-sm font-black ${
-                        simCount === n
-                          ? "border-[var(--accent)] bg-[var(--accent)]/10"
-                          : "border-[var(--border)] bg-[var(--surface)]"
-                      }`}
-                    >
-                      {n === 1 ? "1回（見る）" : `${n}回`}
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                  {simCount === 1
-                    ? "1回だけ、AI同士の対戦を1手ずつ画面で眺めます。"
-                    : `画面は見せずに${simCount}回続けて対戦し、勝率をまとめます（数秒で終わります）。`}
-                </p>
-              </div>
-            )}
             <button
               type="button"
               disabled={
                 starting ||
                 myDeckId === null ||
-                !summaryOf(myDeckId)?.legal ||
-                (setupMode !== "solo" &&
-                  (oppDeckId === null || !summaryOf(oppDeckId)?.legal))
+                !summaryOf(myDeckId)?.legal
               }
               onClick={() => {
-                if (myDeckId === null) return;
-                if (setupMode === "solo") {
-                  void startGame({
-                    myDeckId,
-                    oppDeckId: myDeckId,
-                    mode: "solo",
-                  });
-                } else if (oppDeckId !== null) {
-                  if (setupMode === "sim" && simCount > 1) {
-                    void runBatch({ myDeckId, oppDeckId, mode: "sim" }, simCount);
-                  } else {
-                    void startGame({ myDeckId, oppDeckId, mode: setupMode });
-                  }
-                }
+                if (myDeckId !== null) void startGame(myDeckId);
               }}
               className="w-full rounded-xl bg-[var(--accent)] py-3 text-base font-black text-[var(--on-accent)] disabled:opacity-50"
             >
-              {starting
-                ? "デッキを読み込み中…"
-                : setupMode === "sim"
-                  ? "シミュレーション開始"
-                  : setupMode === "ai"
-                    ? "AIと対戦開始"
-                    : "シャッフルして開始"}
+              {starting ? "デッキを読み込み中…" : "シャッフルして開始"}
             </button>
           </div>
         )}
@@ -23195,15 +21957,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
         ? "能力解決中"
         : pendingCount > 0
           ? `待機能力${pendingCount}件`
-          : soloModeOf(game) === "sim"
-            ? simRunning
-              ? "AI対戦中（自動進行）"
-              : "AI対戦・一時停止中"
-            : soloModeOf(game) === "solo" && game.actor === 1
-              ? "相手（練習用）の番"
-              : game.actor === 1
-                ? "相手の番（AI）"
-                : "あなたの操作待ち";
+          : "あなたの操作待ち";
   const actorPlayer = game.players[game.actor];
   const actorHearts = ownedHeartsOf(game, game.actor);
   // PC右パネル用: 下敷きのあるメンバー一覧。
@@ -23309,9 +22063,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
         </p>
       )}
 
-      {/* 両盤面＋手札を100%画面に収める。1人回しでは相手の盤面は
-          出さず、自分の盤面が空いた分も含めて広く使う。 */}
-      {soloModeOf(game) !== "solo" && renderPlayer(game, 1)}
+      {/* 自分の盤面＋手札を100%画面に収める（1人回しでは相手の盤面は出さない）。 */}
 
       {/* 中央バーは高さ固定。指示は1行、ハート集計とエール確認を添える。 */}
       <div className="flex h-[42px] shrink-0 items-center gap-2 overflow-hidden border-y border-[var(--border)] px-2 py-1 sm:h-[58px]">
@@ -23416,7 +22168,7 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
                 disabled={starting}
                 onClick={() => {
                   setShowLog(false);
-                  void startGame(game.config);
+                  void startGame(game.config.myDeckId);
                 }}
               >
                 ↻ 再試行
@@ -23435,51 +22187,6 @@ className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:order-2"
               onClick={() => setShowLog(false)}
             >
               閉じる
-            </button>
-          </section>
-        </div>
-      )}
-
-      {feed && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center"
-          role="dialog"
-          aria-modal="true"
-          aria-label={feed.title}
-          onClick={() => setFeed(null)}
-        >
-          <section
-            aria-label={feed.title}
-            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center gap-2 bg-[var(--surface)] px-4 py-3">
-              <h3 className="flex-1 font-black">{feed.title}</h3>
-              <button
-                type="button"
-                aria-label="行動の確認を閉じる"
-                className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
-                onClick={() => setFeed(null)}
-              >
-                ✕
-              </button>
-            </div>
-            <ol className="mt-2 space-y-1.5 text-sm leading-relaxed">
-              {feed.lines.map((line, i) => (
-                <li key={`${i}-${line}`} className="flex gap-2 break-words">
-                  <span className="shrink-0 font-black text-[var(--dim)]">
-                    {i + 1}
-                  </span>
-                  <span className="min-w-0">{renderCardText(line)}</span>
-                </li>
-              ))}
-            </ol>
-            <button
-              type="button"
-              className="sticky bottom-0 mt-4 w-full rounded-xl bg-[var(--accent)] py-2.5 font-black text-[var(--on-accent)]"
-              onClick={() => setFeed(null)}
-            >
-              確認した
             </button>
           </section>
         </div>
@@ -24606,6 +23313,7 @@ export function App() {
 
 /** Engine surface for scenario tests (not used by the UI). */
 export const soloEngineForTest = {
+  endNormalPhase,
   bladeTotalOf,
   ownedHeartsOf,
   liveScoreOf,
