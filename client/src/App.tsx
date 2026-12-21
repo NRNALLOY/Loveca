@@ -9111,6 +9111,11 @@ type ResolutionPrompt =
       ownerSide?: Side;
     }
   | { kind: "manual"; step: EffectStep; reason: string }
+  /**
+   * 一人回しには相手のライブがないので、「ライブの合計スコアが相手より高い」
+   * などの相手とのスコア比較は、プレイヤーに「はい／いいえ」で選んでもらう。
+   */
+  | { kind: "scoreAsk"; step: EffectStep; question: string }
   | {
       kind: "selectCards";
       step: EffectStep;
@@ -14578,6 +14583,33 @@ function optionalActionFeasible(
   return energyNeeded <= player.energy.filter((e) => !e.wait).length;
 }
 
+/** 条件に「相手とのライブの合計スコア比較」が入っていて、相手にライブがないときの質問文。 */
+function scoreAskQuestion(g: SoloGame, side: Side, condition: AbilityCondition): string | null {
+  if (liveCardsOf(g.players[otherSide(side)]).length > 0) return null;
+  const found =
+    condition.type === "scoreCompare"
+      ? condition
+      : condition.type === "all"
+        ? condition.conditions.find((c) => c.type === "scoreCompare")
+        : undefined;
+  if (!found || found.type !== "scoreCompare") return null;
+  const mine = liveScoreOf(g, side);
+  return found.relation === "higher"
+    ? `ライブの合計スコア（自分 ${mine}）は相手より高いですか？`
+    : `自分と相手のライブの合計スコア（自分 ${mine}）は同じですか？`;
+}
+
+/** スコア比較を取り除いた残りの条件（残りがなければ null）。 */
+function withoutScoreCompare(condition: AbilityCondition): AbilityCondition | null {
+  if (condition.type === "scoreCompare") return null;
+  if (condition.type === "all") {
+    const rest = condition.conditions.filter((c) => c.type !== "scoreCompare");
+    if (rest.length === 0) return null;
+    return rest.length === 1 ? rest[0]! : { ...condition, conditions: rest };
+  }
+  return condition;
+}
+
 function advanceResolution(
   g: SoloGame,
   selection?: ResolutionSelection,
@@ -14625,14 +14657,37 @@ function advanceResolution(
       }
     }
     if (step.type === "conditional") {
-      const ok = evaluateCondition(
-        g,
-        resolution.side,
-        resolution.sourceUid,
-        resolution.sourceCard,
-        step.condition,
-        resolution.context,
-      );
+      const ask = scoreAskQuestion(g, resolution.side, step.condition);
+      let ok: boolean;
+      if (ask) {
+        if (!selection) return { kind: "scoreAsk", step, question: ask };
+        const rest = withoutScoreCompare(step.condition);
+        soloLog(
+          g,
+          `${abilityLogPrefix(g, resolution)}: 相手とのスコア比較は「${selection.yes ? "はい" : "いいえ"}」を選んだ`,
+        );
+        ok =
+          !!selection.yes &&
+          (rest === null ||
+            evaluateCondition(
+              g,
+              resolution.side,
+              resolution.sourceUid,
+              resolution.sourceCard,
+              rest,
+              resolution.context,
+            ));
+        selection = undefined;
+      } else {
+        ok = evaluateCondition(
+          g,
+          resolution.side,
+          resolution.sourceUid,
+          resolution.sourceCard,
+          step.condition,
+          resolution.context,
+        );
+      }
       soloLog(
         g,
         `${abilityLogPrefix(g, resolution)}: 条件を${ok ? "満たした" : "満たさなかった"}`,
@@ -15683,6 +15738,7 @@ function autoSelectionForPrompt(
       return { count: prompt.max };
     }
     case "manual":
+    case "scoreAsk":
       return { yes: true };
     case "selectCards": {
       const selectable = prompt.candidates.filter((c) => c.selectable);
@@ -18770,6 +18826,23 @@ function SoloPlay({
           </div>
         </div>
       );
+    } else if (prompt.kind === "scoreAsk") {
+      body = (
+        <div className="mt-3">
+          <p className="text-sm font-bold">{prompt.question}</p>
+          <p className="mt-1 text-xs text-[var(--dim)]">一人回しなので、相手の状況を想定して選んでください。</p>
+          <div className="sticky bottom-0 mt-2 flex flex-wrap justify-end gap-2 bg-[var(--surface)] py-2">
+            {confirmButton("はい", { yes: true })}
+            <button
+              type="button"
+              className="rounded-xl border border-[var(--border)] px-4 py-2.5 text-sm font-black"
+              onClick={() => apply((x) => advanceResolution(x, { yes: false }))}
+            >
+              いいえ
+            </button>
+          </div>
+        </div>
+      );
     } else if (prompt.kind === "manual") {
       body = (
         <div className="mt-3">
@@ -21221,8 +21294,16 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               ✕
             </button>
           </div>
+          {/* ライブカードは横向きの画像を大きく出し、別ページへ行かなくても確認できるようにする。 */}
+          {!isEnergy && card.kind === "ライブ" && (
+            <CardImage
+              card={card}
+              alt={`${card.name}（${card.cardNumber}）`}
+              className="mb-3 aspect-[88/63] w-full rounded-lg bg-white object-contain"
+            />
+          )}
           <div className="flex gap-3">
-            <div className="w-24 shrink-0">
+            <div className={`w-24 shrink-0 ${!isEnergy && card.kind === "ライブ" ? "hidden" : ""}`}>
               {isEnergy ? (
                 <span className="flex aspect-[5/7] w-full items-center justify-center rounded-lg bg-[var(--surface2)] p-3">
                   <img src="./icons/energy.png" alt="エネルギー" draggable={false} className="w-full object-contain" />
@@ -21256,12 +21337,12 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                   {`${SIDE_NAMES[sheet.side]} ・ ${card.kind} ・ ${card.cardNumber}`}
                 </p>
               )}
-              {!isEnergy && (sheet.zone !== "hand" || g.phase === "mulligan") && card.text && (
+              {!isEnergy && card.text && (
                 <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">
                   {renderCardText(card.text)}
                 </p>
               )}
-              {!isEnergy && (sheet.zone !== "hand" || g.phase === "mulligan") && sheetAbilities.length > 0 && (
+              {!isEnergy && sheetAbilities.length > 0 && (
                 <div className="mt-3 space-y-1.5">
                   {sheetAbilities.map((ability) => {
                     const activatedState =
@@ -22394,7 +22475,56 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       )}
     </span>
   );
-  const probaPanel = (compact: boolean) => (
+  // スマホ用: ハート6色・ALL・ブレード・スコアを、0でも常に全部出す（表示の増減で枠がずれないように）。
+  const statsGrid = (
+    <span
+      className="grid grid-cols-5 gap-x-1 gap-y-0.5 text-[11px] font-black leading-tight"
+      aria-label="所持ハートとブレードの集計"
+    >
+      {[1, 2, 3, 4, 5, 6].map((i) => (
+        <span key={i} className={`font-orb flex items-center gap-px ${(actorHearts.hearts[i] ?? 0) === 0 ? "opacity-40" : ""}`}>
+          {renderCardText(HEART_EMOJI[i] ?? "")}
+          {actorHearts.hearts[i] ?? 0}
+        </span>
+      ))}
+      <span className={`font-orb flex items-center gap-px ${actorHearts.all === 0 ? "opacity-40" : ""}`}>
+        {renderCardText("🌈")}
+        {actorHearts.all}
+      </span>
+      <span className="font-orb flex items-center gap-px">
+        {renderCardText("🗡️")}
+        {bladeTotalOf(game, game.actor)}
+      </span>
+      <span className="font-orb flex items-center gap-px">⭐{liveScoreOf(game, game.actor)}</span>
+    </span>
+  );
+  const probaPanel = (compact: boolean) => compact ? (
+    <section
+      aria-label="ライブ成功確率"
+      className="flex min-h-0 flex-col justify-center gap-1 overflow-hidden border-2 border-dashed border-[var(--cyan)] bg-white/80 px-1.5 py-1"
+    >
+      <p className="flex min-h-5 min-w-0 items-center gap-1.5 leading-none">
+        <span className="shrink-0 text-[11px] font-black">ライブ成功確率</span>
+        {me.cheer.length > 0 && (
+          <button
+            type="button"
+            aria-label={`エールでめくれたカード${me.cheer.length}枚を中央に表示する`}
+            className="ml-auto min-h-5 shrink-0 bg-[var(--accent)] px-1.5 text-[10px] font-black text-white"
+            onClick={() => setCheerCenterSide(0)}
+          >
+            エール{me.cheer.length}
+          </button>
+        )}
+      </p>
+      <p className="flex min-w-0 items-baseline gap-1 leading-none">
+        <span className="font-orb text-base">{oddsText ?? "--%"}</span>
+        {odds?.incomplete && !odds.decided && (
+          <span className="text-[9px] font-black text-[var(--dim)]" title="自動で処理しきれない能力があり、その効果は数字に入っていません">※一部未反映</span>
+        )}
+      </p>
+      {statsGrid}
+    </section>
+  ) : (
     <section
       aria-label="ライブ成功確率"
       className={`border-2 border-dashed border-[var(--cyan)] bg-white/80 ${compact ? "flex min-h-0 items-center gap-2 overflow-hidden px-2 py-1" : "flex flex-col gap-1.5 p-3"}`}
@@ -23501,6 +23631,39 @@ export function App() {
 
   const catalogEmpty = data !== undefined && data.totalCards === 0;
   const soloBoardActive = tab === "solo" && soloGameActive && !!data && !catalogEmpty;
+  // 一人回しの盤面は1画面に収まるので、ページ自体は動かない（スマホで指が触れても
+  // 上下に揺れない）ように固定する。盤面を閉じたら元に戻す。
+  useEffect(() => {
+    if (!soloBoardActive) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const saved = {
+      htmlOverflow: html.style.overflow,
+      htmlOverscroll: html.style.overscrollBehavior,
+      bodyOverflow: body.style.overflow,
+      bodyOverscroll: body.style.overscrollBehavior,
+      bodyPosition: body.style.position,
+      bodyInset: body.style.inset,
+      bodyWidth: body.style.width,
+    };
+    window.scrollTo(0, 0);
+    html.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overflow = "hidden";
+    body.style.overscrollBehavior = "none";
+    body.style.position = "fixed";
+    body.style.inset = "0";
+    body.style.width = "100%";
+    return () => {
+      html.style.overflow = saved.htmlOverflow;
+      html.style.overscrollBehavior = saved.htmlOverscroll;
+      body.style.overflow = saved.bodyOverflow;
+      body.style.overscrollBehavior = saved.bodyOverscroll;
+      body.style.position = saved.bodyPosition;
+      body.style.inset = saved.bodyInset;
+      body.style.width = saved.bodyWidth;
+    };
+  }, [soloBoardActive]);
 
   const tabContent = data && !catalogEmpty && (
     <div
