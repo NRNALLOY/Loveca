@@ -236,6 +236,25 @@ return heartMins.every(({ idx, min }) => (hearts[idx]?? 0) >= min);
 }
 
 /**
+ * 色ごとの「個数ボタン」検索（1 / 2 / 3 / 4+ / 含まない）。
+ * heartCounts[i] は HEART_COLORS[i + 1]（桃..紫）について選んだボタンの一覧。
+ * 同じ色の中で複数選んだら「どれか」に当てはまればよく、色どうしは「すべて」。
+ * "0" = その色を含まない、"4+" = 4個以上、それ以外はちょうどその個数。
+ */
+export function matchesHeartCounts(
+  row: CardRow,
+  hearts: number[],
+  heartCounts: string[][],
+): boolean {
+  if (row.kind === "エネルギー") return false;
+  return heartCounts.every((picked, i) => {
+    if (picked.length === 0) return true;
+    const n = hearts[i + 1] ?? 0;
+    return picked.some((v) => (v === "4+" ? n >= 4 : n === Number(v)));
+  });
+}
+
+/**
  * Blade-heart search shared by members and lives: both store the label
  * (赤1 / ALL1 / 無2 / "-" for none) in `bladeHeart`, except a live's
  * スコア/ドロー icon, which lives in `costText`. Energy cards never match.
@@ -980,6 +999,8 @@ export interface CatalogSearchArgs {
   drawBladeHeart: boolean;
   liveScore: number | null;
   heartMins: number[];
+  /** 色ごとの個数ボタン（桃..紫の6色）。空の色は指定なし。 */
+  heartCounts?: string[][];
   /** 能力の種類・効果タグ（登場時・起動・ドローなど）。選んだものをすべて持つカードだけ。 */
   abilityTags?: string[];
   limit: number;
@@ -1009,6 +1030,7 @@ export function searchCatalog(
   const heartMins = args.heartMins
     .map((min, i) => ({ idx: i + 1, min }))
     .filter(({ min }) => min > 0);
+  const heartCountsActive = (args.heartCounts ?? []).some((picked) => picked.length > 0);
   const matched: PreparedCard[] = [];
   for (const p of base) {
     const c = p.row;
@@ -1037,6 +1059,8 @@ export function searchCatalog(
     )
       continue;
     if (heartMins.length > 0 && !matchesHeartMins(c, p.hearts, heartMins))
+      continue;
+    if (heartCountsActive && !matchesHeartCounts(c, p.hearts, args.heartCounts!))
       continue;
     if (
       args.abilityTags &&
@@ -1651,7 +1675,7 @@ return { status, totalCards: cards.length};
 
 searchCards: defineAction({
 description:
-"Searches the stored official catalog by keyword, kind (all excludes energy), groups (empty = all groups; multiple groups are unioned), unit (\"__none__\" = no unit), member cost range, blade heart (one type at a time; members and lives, including a live's スコア icon and \"none\" for no blade heart), drawBladeHeart (the ドロー icon, ANDed with the blade heart selection), live score (live cards only), and hearts per color (heartMins for 桃/赤/黄/緑/青/紫, minimum counts; member possessed hearts and live required hearts alike); order is newest product first, school blocks from serial 000 inside each product, reprint inclusions after the main numbering. The keyword matches only the card's own fields — name, card number, card text, group name, unit name, role tags, blade heart, heart colors/counts and live score — never the product/set (expansion) name, whose substrings (e.g. ミア inside プレミアム) otherwise flood name searches with unrelated cards.",
+"Searches the stored official catalog by keyword, kind (all excludes energy), groups (empty = all groups; multiple groups are unioned), unit (\"__none__\" = no unit), member cost range, blade heart (one type at a time; members and lives, including a live's スコア icon and \"none\" for no blade heart), drawBladeHeart (the ドロー icon, ANDed with the blade heart selection), live score (live cards only), and hearts per color (heartMins for 桃/赤/黄/緑/青/紫, minimum counts; heartCounts per color, any of exactly 1/2/3, \"4+\" or \"0\" = 含まない; member possessed hearts and live required hearts alike); order is newest product first, school blocks from serial 000 inside each product, reprint inclusions after the main numbering. The keyword matches only the card's own fields — name, card number, card text, group name, unit name, role tags, blade heart, heart colors/counts and live score — never the product/set (expansion) name, whose substrings (e.g. ミア inside プレミアム) otherwise flood name searches with unrelated cards.",
 request: z.object({
 keyword: z.string().max(100).default(""),
 kind: z.string().max(20).default(""),
@@ -1668,6 +1692,10 @@ heartMins: z
 .array(z.number().int().min(0).max(9))
 .length(6)
 .default([0, 0, 0, 0, 0, 0]),
+heartCounts: z
+.array(z.array(z.enum(["0", "1", "2", "3", "4+"])).max(5))
+.length(6)
+.default([[], [], [], [], [], []]),
 abilityTags: z.array(z.string().max(20)).max(20).default([]),
 limit: z.number().int().min(1).max(120).default(60),
 offset: z.number().int().min(0).default(0),

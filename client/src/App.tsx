@@ -314,6 +314,16 @@ function analyzeDeckEntries(entries: DeckEntry[]): DeckStats {
 }
 
 const HEART_COLORS = ["無", "桃", "赤", "黄", "緑", "青", "紫"];
+/** 基本ハート／必要ハート検索のボタン（"0" = 含まない、"4+" = 4個以上）。 */
+type HeartCountValue = "0" | "1" | "2" | "3" | "4+";
+const HEART_COUNT_OPTIONS: Array<{ value: HeartCountValue; label: string }> = [
+  { value: "1", label: "1" },
+  { value: "2", label: "2" },
+  { value: "3", label: "3" },
+  { value: "4+", label: "4+" },
+  { value: "0", label: "含まない" },
+];
+const EMPTY_HEART_COUNTS: HeartCountValue[][] = [[], [], [], [], [], []];
 // [heart01]=桃 [heart02]=赤 [heart03]=黄 [heart04]=緑 [heart05]=青 [heart06]=紫
 const HEART_EMOJI = ["🤍", "🩷", "❤️", "💛", "💚", "💙", "💜"];
 /** 通常ハートの公式画像（HEART_COLORS と同じ並び）。 */
@@ -1219,23 +1229,12 @@ function CardTile({
           </span>
         )}
       </button>
-      <div className="mt-auto flex flex-wrap items-center gap-1.5 px-2 py-2">
-        <button
-          type="button"
-          onClick={onOpen}
-          aria-label={`${card.name}の詳細を見る`}
-          className={`h-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface2)] px-3 text-sm font-bold ${
-            hasStepper ? "" : "flex-1"
-          }`}
-        >
-          詳細
-        </button>
-        {hasStepper && (
-          <span className="ml-auto shrink-0">
-            <CountStepper compact count={count} onChange={onCount} label={card.name} />
-          </span>
-        )}
-      </div>
+      {/* 「詳細」ボタンは置かない（カード画像を押すと詳細が開く）。デッキ編集中だけ −／＋ を出す。 */}
+      {hasStepper && (
+        <div className="mt-auto flex items-center justify-center px-2 py-2">
+          <CountStepper compact count={count} onChange={onCount} label={card.name} />
+        </div>
+      )}
     </div>
   );
 }
@@ -1303,7 +1302,8 @@ function Catalog({
   /** 欲しいものリストの画面を開く。 */
   onOpenWishlist: () => void;
   onCount: (card: Card, next: number) => void;
-  onOpen: (id: number) => void;
+  /** 詳細を開く。ids は表示中の並び順（詳細の＜＞で前後のカードへ移るため）。 */
+  onOpen: (id: number, ids: number[]) => void;
   /** 編集中デッキ名。null = デッキ未選択。 */
   deckName: string | null;
   deckSummary: string;
@@ -1335,6 +1335,8 @@ function Catalog({
   const [searchTab, setSearchTab] = useState<"detail" | "ability">("detail");
   // Minimum hearts per color (member possessed / live required), 桃/赤/黄/緑/青/紫 order (0 = 指定なし).
   const [heartMins, setHeartMins] = useState<number[]>([0, 0, 0, 0, 0, 0]);
+  // 基本ハート／必要ハート: 色ごとに「1・2・3・4+・含まない」を押して選ぶ（同じ色は複数選択可）。
+  const [heartCounts, setHeartCounts] = useState<HeartCountValue[][]>(EMPTY_HEART_COUNTS);
   // 詳細検索（絞り込みパネル）は開閉せず、最初から固定で表示する。
 
   const filters = {
@@ -1350,6 +1352,7 @@ function Catalog({
     drawBladeHeart,
     liveScore: liveScore ? Number(liveScore) : null,
     heartMins,
+    heartCounts,
     abilityTags,
   };
   // Page through with offset instead of growing `limit`: the server caps
@@ -1374,8 +1377,16 @@ function Catalog({
   const searchCardsList = search.data?.pages.flatMap((page) => page.cards) ?? [];
   const searchTotal = search.data?.pages[0]?.total ?? 0;
 
-  const setHeartMin = (index: number, min: number) => {
-    setHeartMins((prev) => prev.map((v, i) => (i === index ? min : v)));
+  const toggleHeartCount = (index: number, value: HeartCountValue) => {
+    setHeartCounts((prev) =>
+      prev.map((picked, i) =>
+        i !== index
+          ? picked
+          : picked.includes(value)
+            ? picked.filter((v) => v !== value)
+            : [...picked, value],
+      ),
+    );
   };
   const activeFilterCount =
     (unit ? 1 : 0) +
@@ -1385,7 +1396,7 @@ function Catalog({
     (drawBladeHeart ? 1 : 0) +
     (liveScore ? 1 : 0) +
     (abilityTags.length > 0 ? 1 : 0) +
-    (heartMins.some((min) => min > 0) ? 1 : 0) +
+    (heartMins.some((min) => min > 0) || heartCounts.some((p) => p.length > 0) ? 1 : 0) +
     // P優先は初期状態ONなので、外したときだけ条件として数える。
     (!pOnly ? 1 : 0);
   // キーワード・種類・グループなども含めた、検索条件の総数。
@@ -1409,6 +1420,7 @@ function Catalog({
     setLiveScore("");
     setAbilityTags([]);
     setHeartMins([0, 0, 0, 0, 0, 0]);
+    setHeartCounts(EMPTY_HEART_COUNTS);
   };
   return (
     <section aria-label="カードリスト">
@@ -1428,7 +1440,7 @@ function Catalog({
                   自動保存
                 </span>
                 <span className="font-bold text-[var(--dim)]">{deckSummary}</span>
-                <span className="text-[var(--dim)]">「詳細」でカード詳細、＋／−で枚数変更（自動保存）</span>
+                <span className="text-[var(--dim)]">カードを押すと詳細、＋／−で枚数変更（自動保存）</span>
               </p>
             </div>
             <span className="ml-auto flex shrink-0 items-center gap-2">
@@ -1461,9 +1473,10 @@ function Catalog({
           type="button"
           onClick={onOpenWishlist}
           aria-label="欲しいものリストを開く"
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+          className="flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border-2 bg-[var(--surface)] px-3 text-sm font-black"
+          style={{ borderColor: WISH_PINK, color: WISH_PINK }}
         >
-          <StarIcon filled={false} className="h-6 w-6" />
+          欲しいものリスト
         </button>
       </div>
       <div className="flex gap-2">
@@ -1643,40 +1656,42 @@ function Catalog({
           ) : (
             <>
           <div className="col-span-2 sm:col-span-3">
-            <p className="text-xs font-bold text-[var(--dim)]">
+            <p className="text-sm font-black text-[var(--text)]">
               <span className="en-label mr-2">HEART</span>
-              所持・要求ハート（メンバー／ライブ）— 色ごとに個数を指定
+              基本ハート／必要ハート
             </p>
             <div
-              className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3"
+              className="mt-1.5 flex flex-col gap-1.5"
               role="group"
-              aria-label="所持・要求ハートの色と個数で絞り込む（メンバーの所持ハートとライブの要求ハート）"
+              aria-label="基本ハート（メンバー）・必要ハート（ライブ）の色と個数で絞り込む（同じ色は複数選択可）"
             >
               {HEART_COLORS.slice(1).map((name, idx) => (
-                <label
-                  key={name}
-                  className={`flex min-h-11 items-center gap-1.5 border px-2 py-1 text-sm font-bold ${
-                    (heartMins[idx] ?? 0) > 0
-                      ? "border-[var(--accent)] bg-[var(--surface)]"
-                      : "border-[var(--border)] bg-[var(--surface)]"
-                  }`}
-                >
-                  <HeartIcon index={idx + 1} />
-                  {name}
-                  <select
-                    aria-label={`${name}ハートの最低個数`}
-                    value={heartMins[idx] ?? 0}
-                    onChange={(e) => setHeartMin(idx, Number(e.target.value))}
-                    className="ml-auto min-h-9 min-w-0 max-w-full flex-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1 text-base sm:text-sm"
-                  >
-                    <option value={0}>指定なし</option>
-                    {[1, 2, 3, 4, 5, 6].map((n) => (
-                      <option key={n} value={n}>
-                        {n}個以上
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div key={name} className="flex items-center gap-1.5">
+                  <span className="flex w-8 shrink-0 justify-center">
+                    <HeartIcon index={idx + 1} />
+                  </span>
+                  {HEART_COUNT_OPTIONS.map(({ value, label }) => {
+                    const active = heartCounts[idx]?.includes(value) ?? false;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={active}
+                        aria-label={`${name}ハート ${value === "0" ? "を含まない" : `${label}個`}${active ? "で絞り込み中（もう一度押すと解除）" : "で絞り込む"}`}
+                        onClick={() => toggleHeartCount(idx, value)}
+                        className={`min-h-9 border px-2 text-sm font-bold ${
+                          value === "0" ? "min-w-[4.5rem]" : "min-w-10"
+                        } ${
+                          active
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]"
+                            : "border-[var(--border)] bg-white text-[var(--text)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
               ))}
             </div>
           </div>
@@ -1929,7 +1944,10 @@ function Catalog({
         </button>
       )}
 
-      <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-7 2xl:grid-cols-9">
+      {/* 並べる枚数は「表示している欄の幅」で決める: 広い画面は6枚、
+          画面を半分にした片側ウィンドウやタブレットは3枚、スマホは2枚。 */}
+      <div className="@container mt-2">
+      <div className="grid grid-cols-2 gap-3 @lg:grid-cols-3 @5xl:grid-cols-6">
         {searchCardsList.map((card, i) => (
           <Fragment key={card.id}>
             {byProduct &&
@@ -1942,10 +1960,11 @@ function Catalog({
               card={card}
               count={hasDeck ? (deckCounts.get(card.id) ?? 0) : null}
               onCount={hasDeck ? (next) => onCount(card, next) : null}
-              onOpen={() => onOpen(card.id)}
+              onOpen={() => onOpen(card.id, searchCardsList.map((c) => c.id))}
             />
           </Fragment>
         ))}
+      </div>
       </div>
 
       {search.hasNextPage && (
@@ -2230,7 +2249,7 @@ function WishBand({ cardId }: { cardId: number }) {
     : undefined;
   return (
     <div
-      className={`mt-3 flex items-center gap-2 rounded-full border bg-[var(--surface)] py-1 pl-3 pr-1.5 ${
+      className={`mt-3 flex items-center gap-2 rounded-md border bg-[var(--surface)] py-1.5 pl-3 pr-1.5 ${
         inList ? "" : "border-[var(--border)]"
       }`}
       style={inList ? { borderColor: WISH_PINK, boxShadow: `0 0 10px ${WISH_PINK}55` } : undefined}
@@ -2248,7 +2267,7 @@ function WishBand({ cardId }: { cardId: number }) {
         −
       </button>
       <span
-        className="w-8 text-center font-display text-xl font-black"
+        className="w-8 shrink-0 text-center text-xl font-black"
         style={inList ? { color: WISH_PINK } : undefined}
         aria-label={`${qty}枚`}
       >
@@ -2389,7 +2408,14 @@ function WishRowItem({
 }
 
 /** 欲しいものリストの画面。 */
-function WishlistScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (id: number) => void }) {
+function WishlistScreen({
+  onBack,
+  onOpen,
+}: {
+  onBack: () => void;
+  /** ids は画面の並び順（詳細の＜＞用）。 */
+  onOpen: (id: number, ids: number[]) => void;
+}) {
   const items = useWishItems();
   const queryClient = useQueryClient();
   const details = useQueries({
@@ -2405,6 +2431,7 @@ function WishlistScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (id: n
   const sorted = [...items].sort((a, b) => a.addedAt - b.addedAt);
   const todo = sorted.filter((i) => !i.checked);
   const bought = sorted.filter((i) => i.checked);
+  const listOrder = [...todo, ...bought].map((i) => i.cardId);
   const totalQty = items.reduce((a, i) => a + i.qty, 0);
 
   const copyText = async () => {
@@ -2447,17 +2474,19 @@ function WishlistScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (id: n
           type="button"
           onClick={onBack}
           aria-label="カードリストへ戻る"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-2xl font-black"
+          className="flex h-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap bg-[var(--ink)] px-5 text-base font-black text-white shadow-md"
         >
-          ‹
+          ← 戻る
         </button>
-        <h2 className="min-w-0 flex-1 text-lg font-black">欲しいものリスト</h2>
+        <h2 className="min-w-0 flex-1 truncate whitespace-nowrap text-base font-black sm:text-lg">欲しいものリスト</h2>
         <button
           type="button"
           onClick={() => void copyText()}
+          aria-label="テキストでコピー"
           className="shrink-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-black"
         >
-          テキストでコピー
+          <span className="sm:hidden">コピー</span>
+          <span className="hidden sm:inline">テキストでコピー</span>
         </button>
       </div>
       <p className="mt-3 flex items-center gap-2 border-b border-[var(--border)] pb-3 text-sm font-bold">
@@ -2476,7 +2505,7 @@ function WishlistScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (id: n
         <>
           <ul className="mt-3 space-y-2">
             {todo.map((i) => (
-              <WishRowItem key={i.cardId} item={i} card={cardOf(i.cardId)} onOpen={() => onOpen(i.cardId)} />
+              <WishRowItem key={i.cardId} item={i} card={cardOf(i.cardId)} onOpen={() => onOpen(i.cardId, listOrder)} />
             ))}
           </ul>
           {bought.length > 0 && (
@@ -2484,7 +2513,7 @@ function WishlistScreen({ onBack, onOpen }: { onBack: () => void; onOpen: (id: n
               <h3 className="mt-5 text-sm font-black">買ったもの</h3>
               <ul className="mt-2 space-y-2">
                 {bought.map((i) => (
-                  <WishRowItem key={i.cardId} item={i} card={cardOf(i.cardId)} onOpen={() => onOpen(i.cardId)} />
+                  <WishRowItem key={i.cardId} item={i} card={cardOf(i.cardId)} onOpen={() => onOpen(i.cardId, listOrder)} />
                 ))}
               </ul>
               <div className="mt-3 flex justify-center">
@@ -2515,6 +2544,8 @@ function CardDetailModal({
   onClose,
   canEditDeck,
   deckName,
+  siblings = [],
+  onNavigate,
 }: {
   cardId: number;
   deckCounts: Map<number, number>;
@@ -2522,33 +2553,85 @@ function CardDetailModal({
   onClose: () => void;
   canEditDeck: boolean;
   deckName: string | null;
+  /** 開いた画面での並び順（＜＞で前後のカードへ移る）。空なら＜＞を出さない。 */
+  siblings?: number[];
+  onNavigate?: (id: number) => void;
 }) {
+  const pos = siblings.indexOf(cardId);
+  const prevId = pos > 0 ? siblings[pos - 1] : undefined;
+  const nextId = pos >= 0 && pos < siblings.length - 1 ? siblings[pos + 1] : undefined;
+  const showNav = pos >= 0 && siblings.length > 1 && onNavigate !== undefined;
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const go = useCallback(
+    (id: number | undefined) => {
+      if (id === undefined || !onNavigate) return;
+      onNavigate(id);
+      // 次のカードは上から読めるように、シートを先頭まで戻す。
+      sheetRef.current?.scrollTo({ top: 0 });
+    },
+    [onNavigate],
+  );
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      // 入力欄で文字を打っているときは、左右キーでカードを変えない。
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+      if (e.key === "ArrowLeft") go(prevId);
+      if (e.key === "ArrowRight") go(nextId);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, go, prevId, nextId]);
+  const navBtn = (dir: "prev" | "next", extra: string) => {
+    const target = dir === "prev" ? prevId : nextId;
+    return (
+      <button
+        type="button"
+        aria-label={dir === "prev" ? "前のカードの詳細を見る" : "次のカードの詳細を見る"}
+        disabled={target === undefined}
+        onClick={(e) => {
+          e.stopPropagation();
+          go(target);
+        }}
+        className={`flex shrink-0 items-center justify-center border border-[var(--border)] bg-[var(--surface)] font-black text-[var(--text)] shadow-md disabled:opacity-30 ${extra}`}
+      >
+        {dir === "prev" ? "＜" : "＞"}
+      </button>
+    );
+  };
   return (
     <div
-      className="card-pop-overlay fixed inset-0 z-50 flex items-end bg-black/60 sm:items-center sm:justify-center"
+      className="card-pop-overlay fixed inset-0 z-50 flex items-end bg-black/60 sm:items-center sm:justify-center sm:gap-3"
       role="dialog"
       aria-modal="true"
       aria-label="カード詳細"
       onClick={onClose}
     >
+      {/* パソコン・タブレット: シートの左右に＜＞ */}
+      {showNav && navBtn("prev", "hidden h-14 w-14 text-2xl sm:flex")}
       <div
+        ref={sheetRef}
         className="card-pop-sheet max-h-[92dvh] w-full max-w-full overflow-x-clip overflow-y-auto rounded-t-2xl bg-[var(--bg)] p-4 pb-safe sm:max-w-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 flex items-center justify-between bg-[var(--bg)] px-4 py-3">
-          <span className="stage-label text-sm text-[var(--dim)]">Card Detail</span>
+        <div className="sticky -top-4 z-10 -mx-4 -mt-4 mb-3 flex items-center gap-2 bg-[var(--bg)] px-4 py-3">
+          <span className="stage-label min-w-0 flex-1 text-sm text-[var(--dim)]">
+            Card Detail
+            {showNav && (
+              <span className="ml-2 not-italic">
+                {pos + 1} / {siblings.length}
+              </span>
+            )}
+          </span>
+          {/* スマホ: 画面の左右は狭いので、閉じるボタンの横に＜＞ */}
+          {showNav && navBtn("prev", "h-9 w-9 text-lg sm:hidden")}
+          {showNav && navBtn("next", "h-9 w-9 text-lg sm:hidden")}
           <button
             type="button"
             aria-label="詳細を閉じる"
             onClick={onClose}
-            className="h-9 w-9 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
+            className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
           >
             ✕
           </button>
@@ -2560,7 +2643,10 @@ function CardDetailModal({
           canEditDeck={canEditDeck}
           deckName={deckName}
         />
+        {/* 下端で見切れないよう、最後に少し余白を残す（通常の余白16px＋10px）。 */}
+        <div aria-hidden className="h-[26px]" />
       </div>
+      {showNav && navBtn("next", "hidden h-14 w-14 text-2xl sm:flex")}
     </div>
   );
 }
@@ -22725,7 +22811,7 @@ export function App() {
   const migrationBlocked = migrationState !== "done";
   const [deckPopupOpen, setDeckPopupOpen] = useState(false);
   const [viewDeckId, setViewDeckId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<{ id: number; canEdit: boolean } | null>(null);
+  const [detail, setDetail] = useState<{ id: number; canEdit: boolean; siblings?: number[] } | null>(null);
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -23191,11 +23277,11 @@ export function App() {
   const wideScreen = useWideScreen();
   const [wishOpen, setWishOpen] = useState(false);
   const openCard = useCallback(
-    (id: number, canEdit = true) => {
+    (id: number, canEdit = true, siblings?: number[]) => {
       setInspectCardId(id);
       // ポップアップ表示中は、広い画面でも詳細シートを前面に出す。
       if (!wideScreen || tab === "catalog" || deckPopupOpen || viewDeckId !== null) {
-        setDetail({ id, canEdit });
+        setDetail({ id, canEdit, siblings });
       }
     },
     [wideScreen, tab, deckPopupOpen, viewDeckId],
@@ -23369,7 +23455,7 @@ export function App() {
         {/* Catalog stays mounted (hidden) while other tabs show, so its
             search conditions and loaded pages survive a tab round-trip. */}
         {tab === "catalog" && wishOpen && (
-          <WishlistScreen onBack={() => setWishOpen(false)} onOpen={(id) => openCard(id, true)} />
+          <WishlistScreen onBack={() => setWishOpen(false)} onOpen={(id, ids) => openCard(id, true, ids)} />
         )}
         <div hidden={tab !== "catalog" || wishOpen}>
           <Catalog
@@ -23381,7 +23467,7 @@ export function App() {
             onCount={(card, next) => {
               setDeckCount(card, next);
             }}
-            onOpen={(id) => openCard(id, true)}
+            onOpen={(id, ids) => openCard(id, true, ids)}
             onShowDeck={() => setDeckPopupOpen(true)}
             onGoMyDecks={() => switchTab("mydecks")}
           />
@@ -23461,6 +23547,11 @@ export function App() {
         setDeckCount(card, next);
       }}
       onClose={() => setDetail(null)}
+      siblings={detail.siblings}
+      onNavigate={(id) => {
+        setInspectCardId(id);
+        setDetail((d) => (d ? { ...d, id } : d));
+      }}
     />
   );
 
