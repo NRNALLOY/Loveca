@@ -4372,6 +4372,8 @@ interface SoloPlayer {
   noOtherRefArmed?: Record<number, boolean>;
   /** Cards revealed by the most recent cheer (additional cheer is its own batch). */
   lastCheerBatch?: PlayCard[];
+  /** エディターモード: ブレードの手動補正（エールでめくる枚数に足す）。 */
+  manualBlade?: number;
 }
 type SoloPhase =
   | "mulligan"
@@ -4625,6 +4627,25 @@ interface SoloGame {
   logStart?: boolean;
   /** ログ用: 次の記録に添える「見ただけ」のカード。 */
   logLooked?: LogCardRef[];
+  /** エディターモード（盤面を自由に作って成功率を確かめる）。通常の一人回しには無い。 */
+  editor?: EditorState;
+}
+
+/**
+ * エディターモードの状態。未配置のカードはそのまま山札（p.deck）として扱う
+ * （「配置しなかった残りが山札になる」ため、2つを分けて持たない）。
+ */
+interface EditorState {
+  /** setup: 盤面を作っている途中。live: 「ライブ開始」を押した後。 */
+  stage: "setup" | "live";
+  /** 山札の上から順番を決めたカードの枚数（p.deck の先頭からこの枚数）。 */
+  fixedTop: number;
+  /** 「ライブ開始」を押す直前の盤面（「盤面の編集に戻る」で戻す）。 */
+  setupBase?: SoloGame;
+  /** ライブ開始時の処理が終わった盤面（「1回やってみる」をやり直すときの基準）。 */
+  liveBase?: SoloGame;
+  /** 「1回やってみる」の結果を表示しているか。 */
+  trial?: boolean;
 }
 
 let soloUidSeq = 1;
@@ -5204,7 +5225,8 @@ function bladeTotalOf(g: SoloGame, side: Side): number {
   p.stage.forEach((member, area) => {
     if (member && !member.wait) sum += memberBladeOf(g, side, member, area);
   });
-  return Math.max(0, sum + (p.cheerDelta ?? 0));
+  // manualBlade: エディターモードの手動補正（ブレード＋／−）。
+  return Math.max(0, sum + (p.cheerDelta ?? 0) + (p.manualBlade ?? 0));
 }
 
 /** ライブ所有ハート: stage members (with constants) + cheer blade hearts. */
@@ -5661,15 +5683,39 @@ function successChance(
   extraHearts: number[],
   extraAll: number,
   extraBlades: number,
+  /** エディターモード: 山札の上から順番が決まっているカードの枚数（必ず先にめくれる）。 */
+  fixedTop = 0,
 ): number {
   const p = g.players[side];
   const owned = ownedHeartsOf(g, side);
   const required = requiredHeartsOf(g, side);
   const baseHearts = owned.hearts.map((n, i) => n + (extraHearts[i] ?? 0));
-  const baseAll = owned.all + extraAll;
+  let baseAll = owned.all + extraAll;
+  const cheerAddOf = (c: PlayCard) => {
+    const bh = cheerBladeHeartOf(p, c.card, c.uid);
+    const convert = p.bladeHeartColorConvert;
+    const add = [0, 0, 0, 0, 0, 0, 0];
+    bh.hearts.forEach((v, i) => {
+      if (!v) return;
+      const idx = convert && i >= 1 && i <= 6 ? convert : i;
+      add[idx] = (add[idx] ?? 0) + v;
+    });
+    return { add, all: bh.all };
+  };
+  const totalCheer = Math.min(p.deck.length, bladeTotalOf(g, side) + extraBlades);
+  // 上に固定したカードは確実にめくれるので、先に手持ちのハートへ足しておく
+  // （山札の下からエールするときは関係しない）。
+  const fixed = cheerFromBottomOf(p) ? 0 : Math.min(Math.max(0, fixedTop), totalCheer);
+  for (const c of p.deck.slice(0, fixed)) {
+    const { add, all } = cheerAddOf(c);
+    add.forEach((v, i) => {
+      baseHearts[i] = (baseHearts[i] ?? 0) + v;
+    });
+    baseAll += all;
+  }
   // エールは山札からめくるので、山札だけを母数にする（手札は自分で見えているため入れない）。
-  const population = [...p.deck];
-  const n = Math.min(population.length, bladeTotalOf(g, side) + extraBlades);
+  const population = p.deck.slice(fixed);
+  const n = totalCheer - fixed;
   const reqColors = [1, 2, 3, 4, 5, 6].map((i) => required[i] ?? 0);
   const reqTotal = required.reduce((a, b) => a + b, 0);
   const allCap = reqColors.reduce((a, b) => a + b, 0);
@@ -5692,14 +5738,8 @@ function successChance(
   let layers: Array<Map<string, St>> = Array.from({ length: n + 1 }, () => new Map());
   layers[0]!.set(keyOf(h0, t0, a0), { hs: h0, tot: t0, all: a0, ways: 1 });
   for (const c of population) {
-    const bh = cheerBladeHeartOf(p, c.card, c.uid);
-    const convert = p.bladeHeartColorConvert;
-    const add = [0, 0, 0, 0, 0, 0, 0];
-    bh.hearts.forEach((v, i) => {
-      if (!v) return;
-      const idx = convert && i >= 1 && i <= 6 ? convert : i;
-      add[idx] = (add[idx] ?? 0) + v;
-    });
+    const { add, all: addAll } = cheerAddOf(c);
+    const bh = { all: addAll };
     const addTot = add.reduce((a, b) => a + b, 0) + bh.all;
     for (let j = n - 1; j >= 0; j -= 1) {
       for (const st of [...layers[j]!.values()]) {
@@ -17853,6 +17893,484 @@ function underSummaryOf(member: StageMember): string {
   return parts.join("・");
 }
 
+// ---------------------------------------------------------------------------
+// エディターモード: 盤面を自由に作り、ライブ開始時の処理をしてから成功率を確かめる。
+// 枚数やルールのチェックはしない（どこに何枚置いてもよい）。
+// 未配置のカード＝山札（p.deck）。上から fixedTop 枚は順番を決めたカード。
+// ---------------------------------------------------------------------------
+
+/** エディターでカードを置ける場所。 */
+type EditorSpot =
+  | { kind: "unplaced" }
+  | { kind: "stage"; area: number }
+  | { kind: "under"; area: number }
+  | { kind: "hand" }
+  | { kind: "waiting" }
+  | { kind: "liveZone" }
+  | { kind: "success" };
+
+function editorSpotLabel(spot: EditorSpot): string {
+  switch (spot.kind) {
+    case "unplaced":
+      return "未配置（山札）";
+    case "stage":
+      return `ステージ${["左", "中央", "右"][spot.area] ?? ""}`;
+    case "under":
+      return `${["左", "中央", "右"][spot.area] ?? ""}のメンバーの下`;
+    case "hand":
+      return "手札";
+    case "waiting":
+      return "控え室";
+    case "liveZone":
+      return "ライブカード置き場";
+    case "success":
+      return "成功ライブ置き場";
+  }
+}
+
+function editorOf(g: SoloGame): EditorState {
+  if (!g.editor) throw new Error("エディターモードではありません");
+  return g.editor;
+}
+
+/** カードが今どこにあるか（見つからなければ null）。 */
+function editorLocate(g: SoloGame, uid: number): EditorSpot | null {
+  const p = g.players[0];
+  if (p.deck.some((c) => c.uid === uid)) return { kind: "unplaced" };
+  if (p.hand.some((c) => c.uid === uid)) return { kind: "hand" };
+  if (p.waiting.some((c) => c.uid === uid)) return { kind: "waiting" };
+  if (p.success.some((c) => c.uid === uid)) return { kind: "success" };
+  if (p.liveZone.some((s) => s.uid === uid)) return { kind: "liveZone" };
+  for (let area = 0; area < 3; area += 1) {
+    const m = p.stage[area];
+    if (!m) continue;
+    if (m.uid === uid) return { kind: "stage", area };
+    if (m.underCards?.some((c) => c.uid === uid)) return { kind: "under", area };
+  }
+  return null;
+}
+
+/** 未配置（山札）へ戻す。順番を決めたカードより下の、ランダムな位置に入れる。 */
+function editorReturnToDeck(g: SoloGame, card: PlayCard) {
+  const p = g.players[0];
+  const ed = editorOf(g);
+  const lo = Math.min(ed.fixedTop, p.deck.length);
+  const at = lo + Math.floor(Math.random() * (p.deck.length - lo + 1));
+  p.deck.splice(at, 0, { uid: card.uid, card: card.card });
+}
+
+/** 置き場所からカードを1枚取り出す（ステージなら下のカードは未配置へ戻す）。 */
+function editorTake(g: SoloGame, uid: number): PlayCard | null {
+  const p = g.players[0];
+  const ed = editorOf(g);
+  const spot = editorLocate(g, uid);
+  if (!spot) return null;
+  const takeFrom = (list: PlayCard[]) => {
+    const i = list.findIndex((c) => c.uid === uid);
+    return i < 0 ? null : (list.splice(i, 1)[0] ?? null);
+  };
+  switch (spot.kind) {
+    case "unplaced": {
+      const i = p.deck.findIndex((c) => c.uid === uid);
+      if (i < ed.fixedTop) ed.fixedTop -= 1;
+      return p.deck.splice(i, 1)[0] ?? null;
+    }
+    case "hand":
+      return takeFrom(p.hand);
+    case "waiting":
+      return takeFrom(p.waiting);
+    case "success":
+      return takeFrom(p.success);
+    case "liveZone": {
+      const i = p.liveZone.findIndex((s) => s.uid === uid);
+      const slot = p.liveZone.splice(i, 1)[0];
+      return slot ? { uid: slot.uid, card: slot.card } : null;
+    }
+    case "stage": {
+      const m = p.stage[spot.area];
+      if (!m) return null;
+      p.stage[spot.area] = null;
+      for (const u of m.underCards ?? []) editorReturnToDeck(g, u);
+      if (m.underEnergy?.length) p.energyDeck.push(...m.underEnergy);
+      return { uid: m.uid, card: m.card };
+    }
+    case "under": {
+      const m = p.stage[spot.area];
+      return m?.underCards ? takeFrom(m.underCards) : null;
+    }
+  }
+}
+
+function editorNewMember(card: PlayCard): StageMember {
+  return {
+    uid: card.uid,
+    card: card.card,
+    wait: false,
+    // 前のターンから居たメンバーとして置く（「このターンに登場した」には当たらない）。
+    enteredTurn: 0,
+    heartBonus: [0, 0, 0, 0, 0, 0, 0],
+    bladeBonus: 0,
+    underCards: [],
+    underEnergy: [],
+  };
+}
+
+/**
+ * カードを置く。ステージに別のメンバーが居るときは入れ替え（居たメンバーは未配置へ）。
+ * 同じ場所へ置き直すときは何もしない。
+ */
+function editorPlace(g: SoloGame, uid: number, dest: EditorSpot) {
+  const p = g.players[0];
+  const from = editorLocate(g, uid);
+  if (!from) throw new Error("カードが見つかりません");
+  if (from.kind === dest.kind && (!("area" in from) || ("area" in dest && from.area === dest.area))) {
+    return;
+  }
+  if (dest.kind === "under") {
+    const holder = p.stage[dest.area];
+    if (!holder) throw new Error("下に置くには、先にそのエリアへメンバーを置いてください");
+    if (holder.uid === uid) throw new Error("メンバー自身を自分の下には置けません");
+  }
+  const card = editorTake(g, uid);
+  if (!card) throw new Error("カードが見つかりません");
+  switch (dest.kind) {
+    case "unplaced":
+      editorReturnToDeck(g, card);
+      return;
+    case "hand":
+      p.hand.push(card);
+      return;
+    case "waiting":
+      p.waiting.push(card);
+      return;
+    case "success":
+      p.success.push(card);
+      return;
+    case "liveZone":
+      p.liveZone.push({ uid: card.uid, card: card.card, faceUp: true });
+      return;
+    case "stage": {
+      const existing = p.stage[dest.area];
+      if (existing) {
+        // 入れ替え: 居たメンバー（と下のカード）は未配置へ戻す。
+        const old = editorTake(g, existing.uid);
+        if (old) editorReturnToDeck(g, old);
+      }
+      p.stage[dest.area] = editorNewMember(card);
+      return;
+    }
+    case "under": {
+      const holder = p.stage[dest.area];
+      if (!holder) return;
+      holder.underCards = [...(holder.underCards ?? []), card];
+      return;
+    }
+  }
+}
+
+/** メンバーのウェイト／アクティブを切り替える。 */
+function editorToggleWait(g: SoloGame, area: number) {
+  const m = g.players[0].stage[area];
+  if (!m) throw new Error("そのエリアにメンバーがいません");
+  m.wait = !m.wait;
+}
+
+/** エネルギーの枚数（うちウェイトの枚数）を決める。 */
+function editorSetEnergy(g: SoloGame, count: number, waitCount: number) {
+  const p = g.players[0];
+  const pool = [...p.energy.map((e) => ({ uid: e.uid, card: e.card })), ...p.energyDeck];
+  const n = Math.max(0, Math.min(pool.length, Math.floor(count)));
+  const w = Math.max(0, Math.min(n, Math.floor(waitCount)));
+  // アクティブを先、ウェイトを後ろに並べる。
+  p.energy = pool.slice(0, n).map((c, i) => ({ uid: c.uid, card: c.card, wait: i >= n - w }));
+  p.energyDeck = pool.slice(n);
+}
+
+/** 全部片付ける: すべてのカードを未配置へ戻してシャッフルする（エネルギーと補正はそのまま）。 */
+function editorClearAll(g: SoloGame) {
+  const p = g.players[0];
+  const ed = editorOf(g);
+  const all: PlayCard[] = [...p.deck, ...p.hand, ...p.waiting, ...p.success, ...p.cheer];
+  for (const s of p.liveZone) all.push({ uid: s.uid, card: s.card });
+  for (const m of p.stage) {
+    if (!m) continue;
+    all.push({ uid: m.uid, card: m.card }, ...(m.underCards ?? []));
+    if (m.underEnergy?.length) p.energyDeck.push(...m.underEnergy);
+  }
+  p.deck = shuffle(all);
+  p.hand = [];
+  p.waiting = [];
+  p.success = [];
+  p.cheer = [];
+  p.liveZone = [];
+  p.stage = [null, null, null];
+  ed.fixedTop = 0;
+}
+
+/** 山札の中の1枚を控え室へ送る。 */
+function editorDeckToWaiting(g: SoloGame, uid: number) {
+  const spot = editorLocate(g, uid);
+  if (spot?.kind !== "unplaced") throw new Error("そのカードは山札にありません");
+  editorPlace(g, uid, { kind: "waiting" });
+}
+
+/** 山札の上から n 枚を控え室へ送る。 */
+function editorMillTop(g: SoloGame, count: number) {
+  const p = g.players[0];
+  const ed = editorOf(g);
+  const n = Math.max(0, Math.min(p.deck.length, Math.floor(count)));
+  const milled = p.deck.splice(0, n);
+  p.waiting.push(...milled);
+  ed.fixedTop = Math.max(0, ed.fixedTop - n);
+  return milled.length;
+}
+
+/** 山札の中の1枚を一番上に置く（順番を決めたカードとして扱う）。 */
+function editorDeckToTop(g: SoloGame, uid: number) {
+  const p = g.players[0];
+  const ed = editorOf(g);
+  const i = p.deck.findIndex((c) => c.uid === uid);
+  if (i < 0) throw new Error("そのカードは山札にありません");
+  const [card] = p.deck.splice(i, 1);
+  if (!card) return;
+  p.deck.unshift(card);
+  if (i >= ed.fixedTop) ed.fixedTop += 1;
+}
+
+/** 控え室の1枚を山札（未配置）へ戻す。 */
+function editorWaitingToDeck(g: SoloGame, uid: number) {
+  const spot = editorLocate(g, uid);
+  if (spot?.kind !== "waiting") throw new Error("そのカードは控え室にありません");
+  editorPlace(g, uid, { kind: "unplaced" });
+}
+
+/** 入れ子にならないよう、保存用の盤面から過去の盤面を外す。 */
+function editorSnapshot(g: SoloGame): SoloGame {
+  const copy = structuredClone(g);
+  if (copy.editor) {
+    copy.editor.setupBase = undefined;
+    copy.editor.liveBase = undefined;
+  }
+  return copy;
+}
+
+/** 保存しておいた盤面に戻す（戻した先でも、さらに戻れるよう基準の盤面は持ち続ける）。 */
+function editorRestore(g: SoloGame, snap: SoloGame) {
+  const ed = editorOf(g);
+  const keep = { setupBase: ed.setupBase, liveBase: ed.liveBase };
+  const next = structuredClone(snap);
+  const raw = g as unknown as Record<string, unknown>;
+  for (const key of Object.keys(raw)) delete raw[key];
+  Object.assign(g, next);
+  if (g.editor) {
+    g.editor.setupBase = keep.setupBase;
+    g.editor.liveBase = keep.liveBase;
+  }
+}
+
+/** 「ライブ開始」: 通常の一人回しと同じ処理でライブを公開し、【ライブ開始時】能力を待機させる。 */
+function editorStartLive(g: SoloGame) {
+  const ed = editorOf(g);
+  if (ed.stage !== "setup") throw new Error("ライブはもう始まっています");
+  const p = g.players[0];
+  if (p.liveZone.length === 0) {
+    throw new Error("ライブカード置き場にカードを置いてください");
+  }
+  ed.setupBase = editorSnapshot(g);
+  ed.liveBase = undefined;
+  ed.trial = false;
+  ed.stage = "live";
+  // 順番を決めていない部分はシャッフルしておく。
+  p.deck = [...p.deck.slice(0, ed.fixedTop), ...shuffle(p.deck.slice(ed.fixedTop))];
+  g.phase = "performance";
+  g.actor = 0;
+  g.perfStep = "reveal";
+  g.activeResolution = null;
+  g.pendingAbilities = [];
+  p.perfResult = null;
+  p.perfScore = null;
+  soloLog(g, "エディターモード: 作った盤面からライブ開始");
+  revealLives(g, 0);
+}
+
+/** 「盤面の編集に戻る」: ライブ開始を押す前の盤面へ戻す。 */
+function editorBackToSetup(g: SoloGame) {
+  const ed = editorOf(g);
+  const base = ed.setupBase;
+  if (!base) throw new Error("戻る盤面がありません");
+  editorRestore(g, base);
+  const next = editorOf(g);
+  next.stage = "setup";
+  next.setupBase = undefined;
+  next.liveBase = undefined;
+  next.trial = false;
+}
+
+/** ライブ開始時の処理が全部終わり、エールの直前で止まっているか。 */
+function editorReadyForCheer(g: SoloGame): boolean {
+  return (
+    g.editor?.stage === "live" &&
+    g.phase === "performance" &&
+    g.perfStep === "liveStart" &&
+    !g.activeResolution &&
+    pendingList(g).length === 0
+  );
+}
+
+/**
+ * 「1回やってみる」: 実際にエールをめくってライブ判定まで行う。
+ * 2回目以降は、ライブ開始時の処理が終わった盤面からやり直す。
+ * エールでめくったカードで誘発する能力は処理しない（成功率の計算と同じ扱い）。
+ */
+function editorTrial(g: SoloGame) {
+  const ed = editorOf(g);
+  if (ed.trial) {
+    if (!ed.liveBase) throw new Error("やり直す盤面がありません");
+    editorRestore(g, ed.liveBase);
+  } else {
+    if (!editorReadyForCheer(g)) {
+      throw new Error("ライブ開始時の効果をすべて処理してから行ってください");
+    }
+    ed.liveBase = editorSnapshot(g);
+  }
+  const cur = editorOf(g);
+  const p = g.players[0];
+  p.deck = [...p.deck.slice(0, cur.fixedTop), ...shuffle(p.deck.slice(cur.fixedTop))];
+  cur.trial = true;
+  soloLog(g, "エディターモード: 1回やってみる");
+  const { drawIcons } = doCheer(g, 0);
+  if (drawIcons > 0) drawCards(g, 0, drawIcons, "ドローアイコン");
+  if (g.perfStep === "cheer") judgePerformance(g, 0);
+}
+
+/** 「1回やってみる」の結果を閉じて、エールの前の盤面に戻す。 */
+function editorCloseTrial(g: SoloGame) {
+  const ed = editorOf(g);
+  if (!ed.trial || !ed.liveBase) return;
+  editorRestore(g, ed.liveBase);
+  editorOf(g).trial = false;
+}
+
+interface EditorOdds {
+  /** 0〜1。ライブカードが無いときは null。 */
+  chance: number | null;
+  blades: number;
+  deck: number;
+  /** 計算に入っていない効果（カード名）。 */
+  uncounted: string[];
+}
+
+/** エールでめくったカードによって結果が変わる能力か（成功率の計算には入らない）。 */
+function abilityDependsOnCheer(ability: ParsedAbility): boolean {
+  const ev = ability.autoEvent?.kind;
+  if (ev === "cheer" || ev === "cheerCardMoved") return true;
+  if (ability.triggers.includes("liveStart") || ability.triggers.includes("liveSuccess")) return false;
+  if (ability.triggers.includes("enter") || ability.triggers.includes("activated")) return false;
+  // 「【ライブ成功時】…」を得る、のような成功後の効果はスコアだけなので成功率には関係しない。
+  const text = ability.raw.replace(/「[^」]*【ライブ成功時】[^」]*」/g, "");
+  if (!/エール/.test(text)) return false;
+  // 「山札の下からエールする」は成功率の計算に入っている。
+  if (
+    ability.triggers.includes("constant") &&
+    (ability.constantEffects ?? []).length > 0 &&
+    (ability.constantEffects ?? []).every((e) => e.kind === "cheerFromBottom")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** ステージ・メンバーの下・ライブカード置き場にある、計算に入らない効果のカード名。 */
+function editorUncountedNames(g: SoloGame): string[] {
+  const p = g.players[0];
+  const cards: Card[] = [];
+  for (const m of p.stage) {
+    if (!m) continue;
+    cards.push(m.card, ...(m.underCards ?? []).map((c) => c.card));
+  }
+  for (const s of p.liveZone) cards.push(s.card);
+  const names: string[] = [];
+  for (const card of cards) {
+    if (parsedAbilities(card).some(abilityDependsOnCheer) && !names.includes(card.name)) {
+      names.push(card.name);
+    }
+  }
+  return names;
+}
+
+const editorOddsCache = new WeakMap<SoloGame, { key: string; value: EditorOdds }>();
+/** いまの盤面の成功率（山札から、ブレードの数だけエールをめくったとき）。 */
+function editorOddsOf(g: SoloGame): EditorOdds {
+  // 同じ盤面での再計算を避ける（画面の再描画のたびに数え直さない）。
+  const p = g.players[0];
+  const key = [
+    p.deck.map((c) => c.uid).join(","),
+    p.stage.map((m) => (m ? `${m.uid}${m.wait ? "w" : ""}${m.underCards?.length ?? 0}` : "-")).join(","),
+    p.liveZone.map((s) => s.uid).join(","),
+    p.cheer.length,
+    p.heartBonus.join(","),
+    p.allHeartBonus ?? 0,
+    p.manualBlade ?? 0,
+    p.cheerDelta ?? 0,
+    g.editor?.fixedTop ?? 0,
+    g.editor?.trial ? 1 : 0,
+    g.log.length,
+  ].join("|");
+  const cached = editorOddsCache.get(g);
+  if (cached && cached.key === key) return cached.value;
+  const value = computeEditorOdds(g);
+  editorOddsCache.set(g, { key, value });
+  return value;
+}
+function computeEditorOdds(g: SoloGame): EditorOdds {
+  const p = g.players[0];
+  const ed = g.editor;
+  const blades = bladeTotalOf(g, 0);
+  const uncounted = editorUncountedNames(g);
+  // 「1回やってみる」の結果を表示中は、エールの前の盤面の成功率を出し続ける
+  // （失敗するとライブカードは控え室へ行くため、いまの盤面では計算できない）。
+  if (ed?.trial && ed.liveBase) return editorOddsOf(ed.liveBase);
+  const lives = p.liveZone.filter((s) => s.card.kind === "ライブ");
+  if (lives.length === 0) return { chance: null, blades, deck: p.deck.length, uncounted };
+  // 公開前のライブも、公開後は必要ハートになるので表向きとして数える。
+  const players = [...g.players] as SoloGame["players"];
+  players[0] = { ...p, liveZone: p.liveZone.map((s) => ({ ...s, faceUp: true })) };
+  const view: SoloGame = { ...g, players };
+  try {
+    return {
+      chance: successChance(view, 0, [], 0, 0, ed?.fixedTop ?? 0),
+      blades,
+      deck: p.deck.length,
+      uncounted,
+    };
+  } catch {
+    return { chance: null, blades, deck: p.deck.length, uncounted };
+  }
+}
+
+/** エディターモードの盤面を新しく作る（メインデッキは全部未配置＝山札）。 */
+function buildEditorGame(myDeckId: number, a: { player: SoloPlayer; bladeHeartMissing: boolean }): SoloGame {
+  const g: SoloGame = {
+    config: { myDeckId, mode: "editor" },
+    players: [a.player, buildDummyPlayer()],
+    first: 0,
+    turn: 1,
+    phase: "performance",
+    actor: 0,
+    perfStep: "reveal",
+    judgment: null,
+    winner: null,
+    bladeHeartMissing: a.bladeHeartMissing,
+    log: [],
+    pendingAbilities: [],
+    activeResolution: null,
+    abilitySeq: 0,
+    editor: { stage: "setup", fixedTop: 0 },
+  };
+  soloLog(g, `エディターモード開始: 「${a.player.deckName}」`);
+  return g;
+}
+
 function SoloPlay({
   state,
   deckId,
@@ -17967,6 +18485,16 @@ function SoloPlay({
     { kind: "place"; uid: number; name: string } | { kind: "skip" } | null
   >(null);
   const [perfPopup, setPerfPopup] = useState<PerfSummary | null>(null);
+  // エディターモード: 開始画面のチェック・選んでいるカード・各ポップアップ。
+  const [editorChecked, setEditorChecked] = useState(false);
+  const [edSel, setEdSel] = useState<number | null>(null);
+  const [edSwap, setEdSwap] = useState<{ uid: number; area: number } | null>(null);
+  const [edDeckOpen, setEdDeckOpen] = useState(false);
+  const [edDeckPick, setEdDeckPick] = useState<number | null>(null);
+  const [edMillCount, setEdMillCount] = useState(1);
+  const [edWaitingOpen, setEdWaitingOpen] = useState(false);
+  const [edWaitingPick, setEdWaitingPick] = useState<number | null>(null);
+  const [edAdjustOpen, setEdAdjustOpen] = useState(false);
   // メンバー登場: 確認シートではなく、手札で選んだメンバーを
   // 登場エリア（バトンタッチならバトン元のメンバー）にタッチして出す。
   const [playSelection, setPlaySelection] = useState<{
@@ -18215,7 +18743,8 @@ function SoloPlay({
       );
       if (moved.length > 0) milled.push({ side, cards: moved.map((c) => c.card) });
     }
-    if (milled.length > 0) setMilledQueue((q) => [...q, ...milled]);
+    // エディターで盤面を作っている間は、控え室へ置くたびにポップアップを出さない。
+    if (milled.length > 0 && next.editor?.stage !== "setup") setMilledQueue((q) => [...q, ...milled]);
     // ライブ判定の結果（成功ならスコア、失敗なら不足要素）をポップアップで見せる。
     for (const side of [0, 1] as Side[]) {
       if (current.players[side].dummy) continue;
@@ -18389,7 +18918,7 @@ function SoloPlay({
     return () => clearTimeout(timer);
   }, [game, apply, beginAbility]);
 
-  const startGame = useCallback(async (myId: number) => {
+  const startGame = useCallback(async (myId: number, editor = false) => {
     const deck = state.decks.find((d) => d.id === myId);
     if (!deck || !deck.legal) {
       setNotice(
@@ -18411,6 +18940,16 @@ function SoloPlay({
         "large",
       );
       const a = buildPlayer(mine.deck.name, mine.entries);
+      if (editor) {
+        // エディターモード: メインデッキは全部「未配置」（＝山札）から始める。
+        const eg = buildEditorGame(myId, a);
+        clearHistory();
+        setEdSel(null);
+        gameRef.current = eg;
+        setGame(eg);
+        setConfirmReset(false);
+        return;
+      }
       // 相手はカードを持たないダミー（効果の対象としてだけ存在し、番は持たない）。
       const b = { player: buildDummyPlayer(), bladeHeartMissing: false, energyPadded: 0 };
       // 1人回しは練習用なので先攻は常に自分。
@@ -19491,6 +20030,9 @@ function SoloPlay({
     if (pendingList(g).length > 0) {
       return null;
     }
+    if (g.editor?.stage === "live") {
+      return renderEditorLiveActions(g);
+    }
     if (g.phase === "mulligan") {
       return (
         <>
@@ -20182,6 +20724,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                   />
                   </span>
                   {!boardPrompt && effectIcon(m.uid, m.card, "stage")}
+                  {g.editor && !g.activeResolution && editorWaitButton(g, area, true)}
                   {(() => {
                     // 効果で変わったハート・ブレード・コストをカード上に表示する。
                     const d = statDeltaOf(g, side, m, area);
@@ -22274,6 +22817,1013 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     );
   };
 
+  // ---------------------------------------------------------------------------
+  // エディターモードの画面（盤面づくり）。見た目は一人回しの盤面と同じ部品を使う。
+  // ---------------------------------------------------------------------------
+  const editorCardOf = (g: SoloGame, uid: number): Card | null => {
+    const p = g.players[0];
+    for (const list of [p.deck, p.hand, p.waiting, p.success]) {
+      const hit = list.find((c) => c.uid === uid);
+      if (hit) return hit.card;
+    }
+    const live = p.liveZone.find((s) => s.uid === uid);
+    if (live) return live.card;
+    for (const m of p.stage) {
+      if (!m) continue;
+      if (m.uid === uid) return m.card;
+      const under = m.underCards?.find((c) => c.uid === uid);
+      if (under) return under.card;
+    }
+    return null;
+  };
+
+  /** 選んでいるカードを置く（置けたら選択を外す）。 */
+  const editorPlaceSelected = (dest: EditorSpot) => {
+    if (edSel === null) return;
+    const uid = edSel;
+    if (apply((x) => editorPlace(x, uid, dest))) {
+      setEdSel(null);
+      setEdSwap(null);
+    }
+  };
+
+  /** カードをタップ: 何も選んでいなければ選ぶ。選んでいればその場所へ置く。 */
+  const editorTapCard = (uid: number, spot: EditorSpot) => {
+    if (edSel === null) {
+      setEdSel(uid);
+      const card = game ? editorCardOf(game, uid) : null;
+      if (card) setInspectCardId(card.id);
+      return;
+    }
+    if (edSel === uid) {
+      setEdSel(null);
+      return;
+    }
+    editorPlaceSelected(spot);
+  };
+
+  const editorOddsLine = (g: SoloGame) => {
+    const odds = editorOddsOf(g);
+    const text = odds.chance === null ? "--%" : `${(odds.chance * 100).toFixed(1)}%`;
+    return { odds, text };
+  };
+
+  /** 成功率の枠（PCは右上、スマホは上の段）。 */
+  const editorProbaPanel = (g: SoloGame, compact: boolean) => {
+    const { odds, text } = editorOddsLine(g);
+    const ed = g.editor;
+    const setup = ed?.stage === "setup";
+    const hearts = ownedHeartsOf(g, 0);
+    return (
+      <section
+        aria-label="ライブ成功率"
+        className={`flex min-h-0 flex-col overflow-hidden border-2 border-dashed border-[var(--cyan)] bg-white/80 ${compact ? "justify-center gap-0.5 px-1.5 py-1" : "gap-1 p-3"}`}
+      >
+        <p className={`flex min-w-0 items-center gap-1.5 font-black leading-none ${compact ? "text-[11px]" : "text-xs"}`}>
+          成功率
+          <span className="font-orb text-[var(--dim)]">
+            {renderCardText("🗡️")}
+            {odds.blades}・山札{odds.deck}
+          </span>
+        </p>
+        <p className="flex min-w-0 items-baseline gap-2 leading-none">
+          <span className={`font-orb ${compact ? "text-base" : "text-2xl"}`} aria-live="polite">
+            {text}
+          </span>
+        </p>
+        <p className={`min-w-0 font-bold leading-tight text-[var(--dim)] ${compact ? "truncate text-[9px]" : "text-[11px]"}`}>
+          {odds.chance === null
+            ? "ライブカード置き場にライブを置くと計算します"
+            : setup
+              ? "ライブ開始時の効果はまだ入っていません"
+              : "ライブ開始時の効果を処理した後の成功率"}
+        </p>
+        {odds.uncounted.length > 0 && (
+          <p
+            className={`min-w-0 font-black leading-tight text-[var(--bad)] ${compact ? "truncate text-[9px]" : "text-[11px]"}`}
+            title={odds.uncounted.map((n) => `「${n}」`).join("")}
+          >
+            {odds.uncounted.map((n) => `「${n}」`).join("")}の効果は計算に入っていません
+          </p>
+        )}
+        {!compact && (
+          <span className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-black" aria-label="所持ハートの集計">
+            {[1, 2, 3, 4, 5, 6]
+              .filter((i) => (hearts.hearts[i] ?? 0) > 0)
+              .map((i) => (
+                <span key={i} className="font-orb shrink-0">
+                  {renderCardText(HEART_EMOJI[i] ?? "")}
+                  {hearts.hearts[i]}
+                </span>
+              ))}
+            {hearts.all > 0 && (
+              <span className="font-orb shrink-0">
+                {renderCardText("🌈")}
+                {hearts.all}
+              </span>
+            )}
+          </span>
+        )}
+      </section>
+    );
+  };
+
+  /** 置き場所の上に出す「ここに置く」ボタン（カードを選んでいるときだけ）。 */
+  const editorDropButton = (dest: EditorSpot, className = "") =>
+    edSel === null ? null : (
+      <button
+        type="button"
+        aria-label={`選んだカードを${editorSpotLabel(dest)}に置く`}
+        onClick={() => editorPlaceSelected(dest)}
+        className={`z-20 min-h-0 bg-[var(--accent)] px-2 py-1 text-[11px] font-black leading-none text-[var(--on-accent)] shadow ${className}`}
+      >
+        ＋ここに置く
+      </button>
+    );
+
+  const editorStepper = (
+    label: string,
+    value: number,
+    onChange: (next: number) => void,
+    min: number,
+    max: number,
+    small = false,
+  ) => (
+    <span className="inline-flex shrink-0 items-center gap-1">
+      <span className={`font-black ${small ? "text-[11px]" : "text-sm"}`}>{label}</span>
+      <button
+        type="button"
+        aria-label={`${label}を1減らす`}
+        disabled={value <= min}
+        onClick={() => onChange(value - 1)}
+        className={`${small ? "h-8 w-8" : "h-9 w-9"} min-h-0 border border-[var(--border)] bg-white font-black disabled:opacity-40`}
+      >
+        −
+      </button>
+      <span className={`font-orb min-w-[1.5em] text-center ${small ? "text-sm" : "text-lg"}`} aria-label={`${label} ${value}`}>
+        {value}
+      </span>
+      <button
+        type="button"
+        aria-label={`${label}を1増やす`}
+        disabled={value >= max}
+        onClick={() => onChange(value + 1)}
+        className={`${small ? "h-8 w-8" : "h-9 w-9"} min-h-0 border border-[var(--border)] bg-white font-black disabled:opacity-40`}
+      >
+        ＋
+      </button>
+    </span>
+  );
+
+  const editorEnergyControls = (g: SoloGame, small: boolean) => {
+    const p = g.players[0];
+    const total = p.energy.length;
+    const waits = p.energy.filter((e) => e.wait).length;
+    const pool = p.energy.length + p.energyDeck.length;
+    return (
+      <>
+        {editorStepper("エネルギー", total, (n) => apply((x) => editorSetEnergy(x, n, Math.min(waits, n))), 0, pool, small)}
+        {editorStepper("うちウェイト", waits, (n) => apply((x) => editorSetEnergy(x, total, n)), 0, total, small)}
+      </>
+    );
+  };
+
+  /** 未配置のカード（＝山札）。同じカードはまとめて「×枚数」で出す。 */
+  const editorUnplacedGroups = (g: SoloGame) => {
+    const p = g.players[0];
+    const fixed = new Set(p.deck.slice(0, g.editor?.fixedTop ?? 0).map((c) => c.uid));
+    const groups = new Map<number, { card: Card; uids: number[] }>();
+    for (const c of p.deck) {
+      const group = groups.get(c.card.id) ?? { card: c.card, uids: [] };
+      group.uids.push(c.uid);
+      groups.set(c.card.id, group);
+    }
+    return [...groups.values()]
+      .map((group) => ({
+        ...group,
+        // 上に固定したカードは最後に選ばれるようにする。
+        uids: [...group.uids.filter((u) => !fixed.has(u)), ...group.uids.filter((u) => fixed.has(u))],
+      }))
+      .sort((a, b) =>
+        a.card.kind === b.card.kind
+          ? a.card.cardNumber.localeCompare(b.card.cardNumber)
+          : a.card.kind === "メンバー"
+            ? -1
+            : b.card.kind === "メンバー"
+              ? 1
+              : a.card.kind.localeCompare(b.card.kind),
+      );
+  };
+
+  const editorUnplacedTile = (group: { card: Card; uids: number[] }, tall: boolean) => {
+    const selected = edSel !== null && group.uids.includes(edSel);
+    return (
+      <div
+        key={group.card.id}
+        className={`relative shrink-0 [container-type:size] ${tall ? "h-[112px] w-[80px]" : "h-[72px] w-[52px]"}`}
+      >
+        <SoloCardTile
+          fill
+          card={group.card}
+          selected={selected}
+          badge={`×${group.uids.length}`}
+          onLongPress={() => onOpenCard(group.card.id)}
+          label={`未配置の${group.card.name}（${group.uids.length}枚）${selected ? "の選択を外す" : "を選ぶ"}`}
+          onClick={() => {
+            if (selected) {
+              setEdSel(null);
+              return;
+            }
+            const uid = group.uids[0];
+            if (uid === undefined) return;
+            setEdSel(uid);
+            setInspectCardId(group.card.id);
+          }}
+        />
+      </div>
+    );
+  };
+
+  /** 選んでいるカードの説明と、選択中にできる操作。 */
+  const editorSelectionBar = (g: SoloGame) => {
+    if (edSel === null) return null;
+    const card = editorCardOf(g, edSel);
+    const spot = editorLocate(g, edSel);
+    if (!card || !spot) return null;
+    const holder = spot.kind === "stage" ? g.players[0].stage[spot.area] : null;
+    return (
+      <>
+        <p className="min-w-0 flex-1 truncate text-xs leading-snug">
+          <strong>「{card.name}」</strong>（{editorSpotLabel(spot)}）を選択中：置き場所をタップ
+        </p>
+        {(holder?.underCards ?? []).map((u) => (
+          <button
+            key={u.uid}
+            type="button"
+            className={subButtonClass}
+            onClick={() => setEdSel(u.uid)}
+            aria-label={`下にある${u.card.name}を選ぶ`}
+          >
+            下: {u.card.name}
+          </button>
+        ))}
+        {spot.kind !== "unplaced" && (
+          <button type="button" className={subButtonClass} onClick={() => editorPlaceSelected({ kind: "unplaced" })}>
+            未配置に戻す
+          </button>
+        )}
+        <button type="button" className={subButtonClass} onClick={() => setEdSel(null)}>
+          やめる
+        </button>
+      </>
+    );
+  };
+
+  /** 盤面づくりの操作ボタン（補正・全部片付ける・ライブ開始）。 */
+  const editorSetupButtons = (g: SoloGame) => {
+    const hasLive = g.players[0].liveZone.length > 0;
+    return (
+      <>
+        <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
+          {hasLive ? "カードをタップ → 置き場所をタップ" : "カードをタップ → 置き場所をタップ（ライブカードも置いてください）"}
+        </p>
+        <button type="button" className={subButtonClass} onClick={() => setEdAdjustOpen(true)}>
+          補正
+        </button>
+        <button
+          type="button"
+          className={subButtonClass}
+          onClick={() => {
+            setEdSel(null);
+            apply((x) => editorClearAll(x));
+          }}
+        >
+          全部片付ける
+        </button>
+        <button
+          type="button"
+          className={`${primaryButtonClass} penlight`}
+          disabled={!hasLive}
+          onClick={() => {
+            setEdSel(null);
+            apply((x) => editorStartLive(x));
+          }}
+        >
+          ライブ開始
+        </button>
+      </>
+    );
+  };
+
+  /** ライブ開始後の操作（1回やってみる・結果を閉じる・盤面の編集に戻る）。 */
+  const renderEditorLiveActions = (g: SoloGame) => {
+    const ed = g.editor;
+    if (!ed || ed.stage !== "live") return null;
+    const p = g.players[0];
+    if (ed.trial) {
+      const result = p.perfResult;
+      return (
+        <>
+          <p className="min-w-0 flex-1 truncate text-xs leading-snug">
+            <strong className={result === "success" ? "text-[var(--good)]" : "text-[var(--bad)]"}>
+              {result === "success"
+                ? `成功（スコア${p.perfScore ?? 0}）`
+                : result === "fail"
+                  ? "失敗"
+                  : "判定できませんでした"}
+            </strong>
+            <span className="ml-1 text-[var(--dim)]">エール{p.cheer.length}枚</span>
+          </p>
+          <button type="button" className={subButtonClass} onClick={() => apply((x) => editorBackToSetup(x))}>
+            盤面の編集に戻る
+          </button>
+          <button type="button" className={subButtonClass} onClick={() => apply((x) => editorCloseTrial(x))}>
+            結果を閉じる
+          </button>
+          <button type="button" className={`${primaryButtonClass} penlight`} onClick={() => apply((x) => editorTrial(x))}>
+            もう1回
+          </button>
+        </>
+      );
+    }
+    if (!editorReadyForCheer(g)) return null;
+    return (
+      <>
+        <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
+          ライブ開始時の効果を処理しました
+        </p>
+        <button type="button" className={subButtonClass} onClick={() => apply((x) => editorBackToSetup(x))}>
+          盤面の編集に戻る
+        </button>
+        <button type="button" className={subButtonClass} onClick={() => setEdAdjustOpen(true)}>
+          補正
+        </button>
+        <button type="button" className={`${primaryButtonClass} penlight`} onClick={() => apply((x) => editorTrial(x))}>
+          1回やってみる
+        </button>
+      </>
+    );
+  };
+
+  /** ライブ開始後の盤面でも使うウェイト切り替えボタン。 */
+  const editorWaitButton = (g: SoloGame, area: number, onCard = false) => {
+    const m = g.players[0].stage[area];
+    if (!m || !g.editor) return null;
+    return (
+      <button
+        style={
+          onCard
+            ? {
+                bottom: m.wait
+                  ? "calc((100cqh - min(70cqw, 98cqh)) / 2 + 4px)"
+                  : "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 4px)",
+              }
+            : undefined
+        }
+        type="button"
+        aria-pressed={m.wait}
+        aria-label={`${AREA_NAMES[area]}の${m.card.name}を${m.wait ? "アクティブに戻す" : "ウェイトにする"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          apply((x) => {
+            if (x.editor?.trial) editorCloseTrial(x);
+            editorToggleWait(x, area);
+          });
+        }}
+        className={`absolute ${onCard ? "" : "bottom-0"} left-1/2 z-30 min-h-0 -translate-x-1/2 whitespace-nowrap px-2 py-1 text-[11px] font-black leading-none shadow ${
+          m.wait ? "bg-[var(--ink)] text-white" : "border border-[var(--border)] bg-white text-[var(--text)]"
+        }`}
+      >
+        {m.wait ? "ウェイト中" : "ウェイト"}
+      </button>
+    );
+  };
+
+  /** 盤面づくりの画面（PC・スマホ）。 */
+  const renderEditorBoard = (g: SoloGame) => {
+    const p = g.players[0];
+    const selecting = edSel !== null;
+    const ring = selecting ? "ring-2 ring-[var(--accent)]/70 ring-offset-1 ring-offset-[var(--bg)]" : "";
+    const zoneCards = (
+      list: Array<{ uid: number; card: Card }>,
+      spot: EditorSpot,
+      empty: string,
+      ariaLabel: string,
+    ) => (
+      <div className={`relative h-full min-h-0 min-w-0 ${ring}`} aria-label={ariaLabel}>
+        <div
+          className="grid h-full min-h-0 gap-1.5 lg:gap-3"
+          style={{ gridTemplateColumns: `repeat(${Math.max(3, list.length)}, minmax(0, 1fr))` }}
+        >
+          {Array.from({ length: Math.max(3, list.length) }, (_, i) => {
+            const c = list[i];
+            return (
+              <div key={c?.uid ?? `empty-${i}`} className="relative min-h-0 min-w-0 [container-type:size]">
+                {c ? (
+                  <SoloCardTile
+                    fill
+                    landscape
+                    card={c.card}
+                    selected={edSel === c.uid}
+                    badge={edSel === c.uid ? "選択中" : undefined}
+                    onLongPress={() => onOpenCard(c.card.id)}
+                    label={`${editorSpotLabel(spot)}の${c.card.name}${selecting ? "" : "を選ぶ"}`}
+                    onClick={() => editorTapCard(c.uid, spot)}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="lcorner absolute left-1/2 top-1/2 flex aspect-[7/5] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-dashed border-[var(--border)] bg-white/55 text-[10px] font-bold text-[var(--dim)] lg:text-sm"
+                    style={{ width: "min(100cqw, 140cqh)" }}
+                  >
+                    {i === 0 ? empty : ""}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {editorDropButton(spot, "absolute right-1 top-1")}
+      </div>
+    );
+    const liveRow = zoneCards(p.liveZone, { kind: "liveZone" }, "ライブカード", "ライブカード置き場");
+    const successRow = zoneCards(p.success, { kind: "success" }, "成功ライブ", "成功ライブ置き場");
+
+    const stageRow = (
+      <div className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6" aria-label="自分のステージ">
+        {p.stage.map((m, area) => (
+          <div key={area} className="flex min-h-0 min-w-0 flex-col">
+            <div className={`relative min-h-0 min-w-0 flex-1 pb-7 [container-type:size] ${selecting ? "slot-glow" : ""}`}>
+              {m ? (
+                <>
+                  <span className="absolute inset-0 bottom-7">
+                    <span className="absolute inset-0 [container-type:size]">
+                      <SoloCardTile
+                        fitTurn
+                        rotated={m.wait}
+                        card={m.card}
+                        selected={edSel === m.uid}
+                        badge={edSel === m.uid ? "選択中" : (m.underCards?.length ?? 0) > 0 ? `下×${m.underCards?.length}` : undefined}
+                        onLongPress={() => onOpenCard(m.card.id)}
+                        label={`${AREA_NAMES[area]}の${m.card.name}${m.wait ? "（ウェイト）" : ""}${
+                          (m.underCards?.length ?? 0) > 0 ? `・下にカード${m.underCards?.length}枚` : ""
+                        }${selecting && edSel !== m.uid ? "（入れ替え／下に置く）" : ""}`}
+                        onClick={() => {
+                          if (edSel !== null && edSel !== m.uid) {
+                            setEdSwap({ uid: edSel, area });
+                            return;
+                          }
+                          editorTapCard(m.uid, { kind: "stage", area });
+                        }}
+                      />
+                    </span>
+                  </span>
+                  {editorWaitButton(g, area)}
+                </>
+              ) : selecting ? (
+                <button
+                  type="button"
+                  aria-label={`選んだカードを${AREA_NAMES[area]}に置く`}
+                  onClick={() => editorPlaceSelected({ kind: "stage", area })}
+                  className="lcorner lcorner-pink slot-glow absolute left-1/2 top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--accent)] bg-[var(--accent)]/10 text-xs font-black text-[var(--accent)]"
+                  style={{ width: STAGE_CARD_WIDTH }}
+                >
+                  ここに置く
+                </button>
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="lcorner absolute left-1/2 top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
+                  style={{ width: STAGE_CARD_WIDTH }}
+                >
+                  メンバーを置く
+                </div>
+              )}
+            </div>
+            <span
+              aria-hidden="true"
+              className={`font-orb pointer-events-none mt-0.5 text-center text-[11px] tracking-[0.3em] lg:text-sm ${area === 1 ? "text-[var(--accent)]" : "text-[var(--cyan-ink)]"}`}
+            >
+              {["LEFT", "CENTER", "RIGHT"][area]}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+
+    const handRow = (
+      <div className={`relative flex h-full min-h-0 overflow-hidden [container-type:inline-size] ${ring}`} aria-label={`手札${p.hand.length}枚`}>
+        <div className="flex h-full min-h-0 w-full [--hw:min(86px,calc(100cqw/4))] lg:[--hw:min(calc((100cqw-42px)/7),11rem)]">
+          {p.hand.map((c, i) => (
+            <div
+              key={c.uid}
+              className="relative h-full shrink-0 [container-type:size] hover:z-20"
+              style={{
+                width: "var(--hw)",
+                marginLeft: i === 0 ? 0 : `min(6px, calc((100cqw - ${p.hand.length} * var(--hw)) / ${Math.max(1, p.hand.length - 1)}))`,
+              }}
+            >
+              <SoloCardTile
+                fill
+                card={c.card}
+                selected={edSel === c.uid}
+                badge={edSel === c.uid ? "選択中" : undefined}
+                onLongPress={() => onOpenCard(c.card.id)}
+                label={`手札の${c.card.name}${selecting ? "" : "を選ぶ"}`}
+                onClick={() => editorTapCard(c.uid, { kind: "hand" })}
+              />
+            </div>
+          ))}
+          {p.hand.length === 0 && (
+            <p className="flex h-full w-full items-center justify-center border border-dashed border-[var(--border)] bg-white/55 text-xs font-bold text-[var(--dim)]">
+              手札（空）
+            </p>
+          )}
+        </div>
+        {editorDropButton({ kind: "hand" }, "absolute right-1 top-1")}
+      </div>
+    );
+
+    const deckButton = (big: boolean) => (
+      <button
+        type="button"
+        aria-label={`山札 残り${p.deck.length}枚（押すと中身を表示）`}
+        onClick={() => {
+          setEdDeckPick(null);
+          setEdDeckOpen(true);
+        }}
+        className={big ? "flex min-h-0 flex-col items-center" : "min-h-11 shrink-0 bg-[var(--ink)] px-3 text-sm font-black text-white"}
+      >
+        {big ? (
+          <>
+            <span className="relative block aspect-[5/7] w-[84px] xl:w-[96px]">
+              {[2, 1].map((k) => (
+                <span
+                  key={k}
+                  aria-hidden="true"
+                  className="absolute inset-0 border border-[#2a3447] bg-[#243045]"
+                  style={{ transform: `translate(${k * 4}px, ${k * 4}px)` }}
+                />
+              ))}
+              <span className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--ink)] text-white">
+                <span className="font-orb text-4xl leading-none">{p.deck.length}</span>
+                <span className="font-orb mt-1 text-[10px] tracking-[0.25em] text-[var(--cyan)]">CARDS</span>
+              </span>
+            </span>
+            <span className="mt-3 text-sm font-black">山札 残り{p.deck.length}枚</span>
+          </>
+        ) : (
+          <>
+            山札 残り<span className="font-orb text-base">{p.deck.length}</span>
+          </>
+        )}
+      </button>
+    );
+    const pileButton = (
+      label: string,
+      count: number,
+      spot: EditorSpot,
+      onOpen: () => void,
+      big: boolean,
+    ) => (
+      <button
+        type="button"
+        aria-label={selecting ? `選んだカードを${label}に置く` : `${label}${count}枚を見る`}
+        onClick={() => (selecting ? editorPlaceSelected(spot) : onOpen())}
+        className={
+          big
+            ? "flex min-h-0 flex-col items-center"
+            : `min-h-11 shrink-0 border px-3 text-sm font-black ${selecting ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]" : "border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan-ink)]"}`
+        }
+      >
+        {big ? (
+          <>
+            <span className={`relative block aspect-[5/7] w-[84px] xl:w-[96px] ${selecting ? "slot-glow" : ""}`}>
+              <span aria-hidden="true" className="absolute inset-0 -rotate-6 border border-dashed border-[var(--dim)]/60" />
+              <span
+                className={`lcorner absolute inset-0 flex flex-col items-center justify-center border bg-white ${selecting ? "lcorner-pink border-[var(--accent)]" : "border-[var(--border)]"}`}
+              >
+                <span className="font-orb text-4xl leading-none">{count}</span>
+                {selecting && <span className="mt-1 text-[10px] font-black text-[var(--accent)]">ここに置く</span>}
+              </span>
+            </span>
+            <span className="mt-3 text-sm font-black">{label}</span>
+          </>
+        ) : (
+          <>
+            {label} <span className="font-orb text-base">{count}</span>
+            {selecting ? " ＋" : " ›"}
+          </>
+        )}
+      </button>
+    );
+    const openWaiting = () => {
+      setEdWaitingPick(null);
+      setEdWaitingOpen(true);
+    };
+    const groups = editorUnplacedGroups(g);
+
+    if (wideScreen) {
+      return (
+        <section
+          aria-label="エディターモードの盤面"
+          className="grid min-h-0 flex-1 gap-3 overflow-hidden px-6 pb-3 pt-4"
+          style={{ gridTemplateRows: "minmax(96px, 17%) minmax(0, 1fr) auto minmax(110px, 21%)" }}
+        >
+          <div className="flex min-h-0 gap-4">
+            <p className="flex w-32 shrink-0 flex-col items-end justify-center text-right leading-tight">
+              <span className="en-label">LIVE ZONE</span>
+              <span className="text-sm font-black">ライブカード置き場</span>
+            </p>
+            <div className="min-h-0 min-w-0 flex-1">{liveRow}</div>
+            <div className="w-[250px] shrink-0 self-start xl:w-[270px]">{editorProbaPanel(g, false)}</div>
+          </div>
+          <div className="flex min-h-0 gap-6">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1">{stageRow}</div>
+              <div className="stage-floor mt-1" aria-hidden="true" />
+            </div>
+            <div className="flex w-[330px] shrink-0 items-center justify-center gap-4">
+              {deckButton(true)}
+              {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, true)}
+              {pileButton("成功ライブ", p.success.length, { kind: "success" }, () => setListZone({ side: 0, zone: "success" }), true)}
+            </div>
+          </div>
+          <div className="flex min-h-[60px] flex-wrap items-center gap-3 border border-[var(--border)] bg-white/85 px-4 py-2">
+            {editorEnergyControls(g, false)}
+            <div
+              aria-label="エディターの操作"
+              className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 [&>p]:order-first [&>p]:min-w-[8rem] [&>p]:flex-1 [&>p]:text-right"
+            >
+              <button
+                type="button"
+                aria-label={`戻る（${history.length}アクション前まで戻せます）`}
+                className="min-h-11 shrink-0 border border-[var(--border)] bg-white px-4 text-sm font-black disabled:opacity-40"
+                onClick={undo}
+                disabled={history.length === 0}
+              >
+                戻る
+              </button>
+              {selecting ? editorSelectionBar(g) : editorSetupButtons(g)}
+            </div>
+          </div>
+          <div className="flex min-h-0 gap-4">
+            <p className="flex w-16 shrink-0 flex-col justify-center leading-tight">
+              <span className="en-label">HAND</span>
+              <span className="text-sm font-black">
+                手札 <span className="font-orb text-lg">{p.hand.length}</span>
+              </span>
+            </p>
+            <div className="min-h-0 min-w-0 flex-1">{handRow}</div>
+          </div>
+        </section>
+      );
+    }
+
+    // スマホ: 上から 成功ライブ・成功率 → ライブ置き場 → メンバー3枠 → 山札・控え室 → エネルギー → 手札。
+    // 未配置の一覧と操作ボタンは画面のいちばん下に固定する。
+    return (
+      <>
+        <section
+          aria-label="エディターモードの盤面"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+196px)]"
+        >
+          <div className="flex min-h-0 gap-1.5" style={{ flex: "0 0 13%" }}>
+            <section
+              aria-label={`成功ライブ置き場 ${p.success.length}枚`}
+              className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 border border-[var(--border)] bg-white/80 px-1.5 py-1"
+            >
+              <p className="flex shrink-0 items-center gap-1.5 text-xs font-black leading-none">
+                成功ライブ <span className="font-orb">{p.success.length}</span>
+              </p>
+              <div className="min-h-0 flex-1">{successRow}</div>
+            </section>
+            <div className="flex min-h-0 min-w-0 flex-1 [&>section]:min-w-0 [&>section]:flex-1">{editorProbaPanel(g, true)}</div>
+          </div>
+          <p className="flex items-baseline gap-2 leading-none">
+            <span className="en-label">LIVE ZONE</span>
+            <span className="text-xs font-black">ライブカード置き場</span>
+          </p>
+          <div className="min-h-0" style={{ flex: "0 0 12%" }}>{liveRow}</div>
+          <div className="min-h-0 flex-1">{stageRow}</div>
+          <div className="flex shrink-0 items-stretch gap-1.5">
+            {deckButton(false)}
+            {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, false)}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border border-[var(--border)] bg-white px-2 py-1">
+            {editorEnergyControls(g, true)}
+          </div>
+          <p className="shrink-0 text-xs font-black">
+            手札 <span className="font-orb">{p.hand.length}</span>
+          </p>
+          <div className="min-h-0" style={{ flex: "0 0 15%" }}>{handRow}</div>
+        </section>
+        <div
+          aria-label="エディターの操作"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        >
+          <p className="text-[11px] font-black leading-tight">
+            未配置（＝山札）<span className="font-orb">{p.deck.length}</span>枚
+          </p>
+          <div className="mt-1 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]" aria-label="未配置のカード">
+            {groups.map((group) => editorUnplacedTile(group, false))}
+            {groups.length === 0 && <p className="py-4 text-xs text-[var(--dim)]">未配置のカードはありません</p>}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-2 [&>button:last-child]:min-h-12 [&>button:last-child]:flex-1 [&>button:last-child]:text-base [&>p]:order-first [&>p]:basis-full [&>p]:text-xs [&>p]:leading-tight">
+            <button
+              type="button"
+              aria-label={`戻る（${history.length}アクション前まで戻せます）`}
+              className="min-h-11 shrink-0 border border-[var(--border)] bg-white px-3 text-sm font-black disabled:opacity-40"
+              onClick={undo}
+              disabled={history.length === 0}
+            >
+              戻る
+            </button>
+            {selecting ? editorSelectionBar(g) : editorSetupButtons(g)}
+          </div>
+        </div>
+      </>
+    );
+  };
+
+  /** PC右側: 未配置のカード一覧（盤面づくりの間はログの代わりに出す）。 */
+  const renderEditorUnplacedPanel = (g: SoloGame) => {
+    const groups = editorUnplacedGroups(g);
+    return (
+      <section aria-label="未配置のカード" className="flex min-h-0 flex-1 flex-col border-t border-[var(--border)] bg-[var(--surface)]">
+        <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3">
+          <span className="en-label">UNPLACED</span>
+          <span className="text-sm font-black">
+            未配置（＝山札） <span className="font-orb">{g.players[0].deck.length}</span>枚
+          </span>
+        </div>
+        <p className="shrink-0 px-4 pt-1 text-[11px] leading-relaxed text-[var(--dim)]">
+          カードを選んで、盤面の置き場所をタップ。置かなかったカードはシャッフルされて山札になります。
+        </p>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+          <div className="flex flex-wrap gap-1.5">{groups.map((group) => editorUnplacedTile(group, true))}</div>
+          {groups.length === 0 && <p className="py-4 text-xs text-[var(--dim)]">未配置のカードはありません</p>}
+        </div>
+      </section>
+    );
+  };
+
+  /** エディターのポップアップ（入れ替え／下に置く・山札・控え室・補正）。 */
+  const renderEditorModals = (g: SoloGame) => {
+    if (!g.editor) return null;
+    const p = g.players[0];
+    const sheetFrame = (label: string, onClose: () => void, children: ReactNode) => (
+      <div
+        className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onClick={onClose}
+      >
+        <div
+          className="max-h-[88dvh] w-full max-w-2xl overflow-y-auto overflow-x-clip rounded-t-2xl bg-[var(--surface)] p-4 pb-safe sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="sticky -top-4 z-10 -mx-4 -mt-4 flex items-center justify-between gap-2 bg-[var(--surface)] px-4 py-3">
+            <p className="min-w-0 truncate font-black">{label}</p>
+            <button
+              type="button"
+              aria-label={`${label}を閉じる`}
+              className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface)] font-bold"
+              onClick={onClose}
+            >
+              ✕
+            </button>
+          </div>
+          {children}
+        </div>
+      </div>
+    );
+    const swap = edSwap;
+    const swapHolder = swap ? p.stage[swap.area] : null;
+    const swapCard = swap ? editorCardOf(g, swap.uid) : null;
+    if (swap && swapHolder && swapCard) {
+      return sheetFrame(`${AREA_NAMES[swap.area]}に置く`, () => setEdSwap(null), (
+        <div className="mt-2 space-y-2">
+          <p className="text-sm leading-relaxed">
+            「{swapCard.name}」を、{AREA_NAMES[swap.area]}の「{swapHolder.card.name}」とどうしますか？
+          </p>
+          <button
+            type="button"
+            className="min-h-12 w-full bg-[var(--accent)] px-3 font-black text-[var(--on-accent)]"
+            onClick={() => editorPlaceSelected({ kind: "stage", area: swap.area })}
+          >
+            入れ替える（「{swapHolder.card.name}」は未配置へ）
+          </button>
+          <button
+            type="button"
+            className="min-h-12 w-full border border-[var(--border)] bg-white px-3 font-black"
+            onClick={() => editorPlaceSelected({ kind: "under", area: swap.area })}
+          >
+            このメンバーの下に置く
+          </button>
+          <button type="button" className="min-h-11 w-full bg-[var(--surface2)] font-black" onClick={() => setEdSwap(null)}>
+            やめる
+          </button>
+        </div>
+      ));
+    }
+    if (edDeckOpen) {
+      const fixedTop = g.editor.fixedTop;
+      const top = p.deck.slice(0, fixedTop);
+      const rest = [...p.deck.slice(fixedTop)].sort((a, b) => a.card.cardNumber.localeCompare(b.card.cardNumber));
+      const pick = edDeckPick !== null ? p.deck.find((c) => c.uid === edDeckPick) : undefined;
+      const tile = (c: PlayCard, badge?: string) => (
+        <SoloCardTile
+          key={c.uid}
+          card={c.card}
+          selected={edDeckPick === c.uid}
+          badge={edDeckPick === c.uid ? "選択中" : badge}
+          label={`山札の${c.card.name}${edDeckPick === c.uid ? "の選択を外す" : "を選ぶ"}`}
+          onClick={() => setEdDeckPick(edDeckPick === c.uid ? null : c.uid)}
+        />
+      );
+      return sheetFrame(`山札 残り${p.deck.length}枚`, () => setEdDeckOpen(false), (
+        <>
+          <div className="mt-1 flex flex-wrap items-center gap-2 border border-[var(--border)] bg-white p-2">
+            {editorStepper("上から", Math.min(edMillCount, Math.max(1, p.deck.length)), setEdMillCount, 1, Math.max(1, p.deck.length), true)}
+            <span className="text-sm font-black">枚を</span>
+            <button
+              type="button"
+              className={subButtonClass}
+              disabled={p.deck.length === 0}
+              onClick={() => {
+                const n = Math.min(edMillCount, p.deck.length);
+                apply((x) => {
+                  editorMillTop(x, n);
+                });
+                setEdDeckPick(null);
+              }}
+            >
+              控え室へ送る
+            </button>
+          </div>
+          {top.length > 0 && (
+            <>
+              <p className="mt-3 text-xs font-black">上から順番を決めたカード（{top.length}枚・左が一番上）</p>
+              <SoloCardPager label="上に置いたカード" items={top.map((c, i) => tile(c, `${i + 1}枚目`))} />
+            </>
+          )}
+          <p className="mt-3 text-xs font-black">
+            {top.length > 0 ? "その下（シャッフルされます）" : "山札の中身（シャッフルされます）"}
+            ：選んで下のボタンを押してください
+          </p>
+          <SoloCardPager label="山札のカード" items={rest.map((c) => tile(c))} />
+          {p.deck.length === 0 && <p className="mt-2 text-sm text-[var(--dim)]">山札は空です</p>}
+          <div className="sticky bottom-0 mt-3 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+            <button
+              type="button"
+              className="min-h-11 flex-1 border border-[var(--border)] bg-white px-3 text-sm font-black disabled:opacity-40"
+              disabled={!pick}
+              onClick={() => {
+                if (!pick) return;
+                if (apply((x) => editorDeckToWaiting(x, pick.uid))) setEdDeckPick(null);
+              }}
+            >
+              選んだカードを控え室へ
+            </button>
+            <button
+              type="button"
+              className="min-h-11 flex-1 bg-[var(--accent)] px-3 text-sm font-black text-[var(--on-accent)] disabled:opacity-40"
+              disabled={!pick}
+              onClick={() => {
+                if (!pick) return;
+                if (apply((x) => editorDeckToTop(x, pick.uid))) setEdDeckPick(null);
+              }}
+            >
+              選んだカードを一番上に置く
+            </button>
+            <button type="button" className="min-h-11 basis-full bg-[var(--surface2)] font-black" onClick={() => setEdDeckOpen(false)}>
+              閉じる
+            </button>
+          </div>
+        </>
+      ));
+    }
+    if (edWaitingOpen) {
+      const pick = edWaitingPick !== null ? p.waiting.find((c) => c.uid === edWaitingPick) : undefined;
+      return sheetFrame(`控え室 ${p.waiting.length}枚`, () => setEdWaitingOpen(false), (
+        <>
+          <p className="mt-1 text-xs text-[var(--dim)]">カードを選んで、山札に戻すか盤面へ置き直せます（置き間違えの修正用）。</p>
+          <SoloCardPager
+            label="控え室のカード"
+            items={p.waiting.map((c) => (
+              <SoloCardTile
+                key={c.uid}
+                card={c.card}
+                selected={edWaitingPick === c.uid}
+                badge={edWaitingPick === c.uid ? "選択中" : undefined}
+                label={`控え室の${c.card.name}${edWaitingPick === c.uid ? "の選択を外す" : "を選ぶ"}`}
+                onClick={() => setEdWaitingPick(edWaitingPick === c.uid ? null : c.uid)}
+              />
+            ))}
+          />
+          {p.waiting.length === 0 && <p className="mt-2 text-sm text-[var(--dim)]">控え室は空です</p>}
+          <div className="sticky bottom-0 mt-3 flex flex-wrap gap-2 bg-[var(--surface)] py-2">
+            <button
+              type="button"
+              className="min-h-11 flex-1 border border-[var(--border)] bg-white px-3 text-sm font-black disabled:opacity-40"
+              disabled={!pick}
+              onClick={() => {
+                if (!pick) return;
+                if (apply((x) => editorWaitingToDeck(x, pick.uid))) setEdWaitingPick(null);
+              }}
+            >
+              山札に戻す
+            </button>
+            <button
+              type="button"
+              className="min-h-11 flex-1 bg-[var(--accent)] px-3 text-sm font-black text-[var(--on-accent)] disabled:opacity-40"
+              disabled={!pick}
+              onClick={() => {
+                if (!pick) return;
+                setEdSel(pick.uid);
+                setEdWaitingOpen(false);
+              }}
+            >
+              盤面へ置き直す
+            </button>
+            <button type="button" className="min-h-11 basis-full bg-[var(--surface2)] font-black" onClick={() => setEdWaitingOpen(false)}>
+              閉じる
+            </button>
+          </div>
+        </>
+      ));
+    }
+    if (edAdjustOpen) {
+      const change = (fn: (x: SoloGame) => void) =>
+        apply((x) => {
+          if (x.editor?.trial) editorCloseTrial(x);
+          fn(x);
+        });
+      return sheetFrame("ハート・ブレードの手動補正", () => setEdAdjustOpen(false), (
+        <>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+            自動で処理できない効果の分などを足し引きします。成功率はすぐに計算し直します。
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {[1, 2, 3, 4, 5, 6].map((i) => (
+              <div key={i} className="flex items-center justify-between gap-1 border border-[var(--border)] bg-white px-2 py-1.5">
+                <span className="text-sm font-black">
+                  {renderCardText(HEART_EMOJI[i] ?? "")}
+                  {HEART_COLORS[i]}
+                </span>
+                {editorStepper(
+                  "",
+                  p.heartBonus[i] ?? 0,
+                  (n) => change((x) => {
+                    x.players[0].heartBonus[i] = n;
+                  }),
+                  -20,
+                  20,
+                  true,
+                )}
+              </div>
+            ))}
+            <div className="flex items-center justify-between gap-1 border border-[var(--border)] bg-white px-2 py-1.5">
+              <span className="text-sm font-black">{renderCardText("🌈")}ALL</span>
+              {editorStepper(
+                "",
+                p.allHeartBonus ?? 0,
+                (n) => change((x) => {
+                  x.players[0].allHeartBonus = n;
+                }),
+                -20,
+                20,
+                true,
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-1 border border-[var(--border)] bg-white px-2 py-1.5">
+              <span className="text-sm font-black">{renderCardText("🗡️")}ブレード</span>
+              {editorStepper(
+                "",
+                p.manualBlade ?? 0,
+                (n) => change((x) => {
+                  x.players[0].manualBlade = n;
+                }),
+                -30,
+                30,
+                true,
+              )}
+            </div>
+          </div>
+          <p className="mt-3 text-sm font-black">
+            いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
+          </p>
+          <button type="button" className="sticky bottom-0 mt-3 min-h-11 w-full bg-[var(--surface2)] font-black" onClick={() => setEdAdjustOpen(false)}>
+            閉じる
+          </button>
+        </>
+      ));
+    }
+    return null;
+  };
+
   if (!game) {
     const deckOptions = state.decks;
     const summaryOf = (id: number | null) =>
@@ -22339,6 +23889,23 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                 </label>
               );
             })}
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 border border-[var(--border)] bg-white px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={editorChecked}
+                onChange={(e) => setEditorChecked(e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--accent)]"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-black">
+                  <span className="en-label mr-2">EDITOR</span>
+                  エディターモード
+                </span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-[var(--dim)]">
+                  盤面を自由に作って、ライブの成功率を確かめます（通常の一人回しにはつながりません）。
+                </span>
+              </span>
+            </label>
             <button
               type="button"
               disabled={
@@ -22347,11 +23914,15 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                 !summaryOf(myDeckId)?.legal
               }
               onClick={() => {
-                if (myDeckId !== null) void startGame(myDeckId);
+                if (myDeckId !== null) void startGame(myDeckId, editorChecked);
               }}
               className="min-h-14 w-full bg-[var(--accent)] py-3 text-lg font-black text-[var(--on-accent)] disabled:opacity-50"
             >
-              {starting ? "デッキを読み込み中…" : "シャッフルして開始 ›"}
+              {starting
+                ? "デッキを読み込み中…"
+                : editorChecked
+                  ? "エディターモードで開始 ›"
+                  : "シャッフルして開始 ›"}
             </button>
           </div>
         )}
@@ -22451,13 +24022,20 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       title: "進め方",
       en: "GAME",
       items: [
-        { label: "最初からやり直す", run: () => void startGame(game.config.myDeckId) },
+        ...(game.editor
+          ? [
+              ...(game.editor.stage === "live"
+                ? [{ label: "盤面の編集に戻る", run: () => void apply((x) => editorBackToSetup(x)) }]
+                : []),
+              { label: "最初から作り直す（全部未配置）", run: () => void startGame(game.config.myDeckId, true) },
+            ]
+          : [{ label: "最初からやり直す", run: () => void startGame(game.config.myDeckId) }]),
         { label: "デッキを変える", run: () => setConfirmReset(true) },
       ],
     },
   ];
   // ライブ成功確率（今はパフォーマンス中だけ、エールの結果から計算した値を出す）。
-  const odds = liveOddsOf(game, game.actor);
+  const odds = game.editor ? null : liveOddsOf(game, game.actor);
   const oddsText = !odds
     ? null
     : odds.decided
@@ -22529,7 +24107,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <span className="font-orb flex items-center gap-px">⭐{liveScoreOf(game, game.actor)}</span>
     </span>
   );
-  const probaPanel = (compact: boolean) => compact ? (
+  const probaPanel = (compact: boolean) => game.editor ? editorProbaPanel(game, compact) : compact ? (
     <section
       aria-label="ライブ成功確率"
       className="flex min-h-0 flex-col justify-center gap-1 overflow-hidden border-2 border-dashed border-[var(--cyan)] bg-white/80 px-1.5 py-1"
@@ -22582,7 +24160,23 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       {/* 上のバー: ターン・フェイズ／ライブ成功の数／メニュー・終了（PCは横幅いっぱい）。 */}
       <header className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] pl-3 pr-2 lg:h-16 lg:gap-3 lg:pl-6 lg:pr-4">
         <p className="flex shrink-0 items-baseline gap-2">
-          {wideScreen ? (
+          {game.editor ? (
+            wideScreen ? (
+              <>
+                <span className="font-orb text-2xl lg:text-3xl">EDITOR</span>
+                <span className="text-sm font-black">
+                  エディターモード // {game.editor.stage === "setup" ? "盤面づくり" : "ライブ開始後"}
+                </span>
+              </>
+            ) : (
+              <span className="text-base font-black">
+                エディター
+                <span className="ml-1 text-xs text-[var(--dim)]">
+                  {game.editor.stage === "setup" ? "盤面づくり" : "ライブ開始後"}
+                </span>
+              </span>
+            )
+          ) : wideScreen ? (
             <>
               <span className="font-orb text-2xl lg:text-3xl">T{game.turn}</span>
               <span className="en-label">// {phaseEn}</span>
@@ -22594,7 +24188,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             </span>
           )}
         </p>
-        {wideScreen && (
+        {wideScreen && !game.editor && (
           <ol aria-label="フェイズ" className="ml-2 flex items-center gap-1">
             {SOLO_PHASES.map((name, i) => (
               <li
@@ -22612,7 +24206,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         {wideScreen && <EqualizerMark />}
         <span className="flex-1" />
         {/* スマホは盤面の左上に成功ライブ置き場を出すので、ヘッダーには出さない。 */}
-        {wideScreen && (
+        {wideScreen && !game.editor && (
           <p className="flex shrink-0 items-center gap-2" aria-label={`ライブ成功 ${me.success.length}/3`}>
             <span className="en-label">LIVE SUCCESS</span>
             <Diamonds filled={me.success.length} total={3} size={20} />
@@ -22769,7 +24363,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         </p>
       )}
 
-      {renderPlayer(game, 0)}
+      {game.editor?.stage === "setup" ? renderEditorBoard(game) : renderPlayer(game, 0)}
 
       {renderAssist(game)}
       {renderResolution(game)}
@@ -22955,17 +24549,23 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             </ul>
           </section>
         )}
-        <LogPanel
-          events={game.events ?? []}
-          currentTurn={game.turn}
-          nowLabel={nowLabel}
-          zones={zonesNow}
-          renderThumb={renderLogThumb}
-          onOpenCard={onOpenCard}
-          onExpand={() => setShowLog(true)}
-        />
+        {game.editor?.stage === "setup" ? (
+          renderEditorUnplacedPanel(game)
+        ) : (
+          <LogPanel
+            events={game.events ?? []}
+            currentTurn={game.turn}
+            nowLabel={nowLabel}
+            zones={zonesNow}
+            renderThumb={renderLogThumb}
+            onOpenCard={onOpenCard}
+            onExpand={() => setShowLog(true)}
+          />
+        )}
       </aside>
       </div>
+      {/* エディターのポップアップは右側パネルより手前に出す。 */}
+      {renderEditorModals(game)}
     </div>
   );
 }
@@ -24040,4 +25640,23 @@ export const soloEngineForTest = {
   cheerBladeHeartOf,
   effectiveCheerCard,
   gainMemberCandidates,
+  successChance,
+  editorPlace,
+  editorLocate,
+  editorToggleWait,
+  editorSetEnergy,
+  editorClearAll,
+  editorDeckToWaiting,
+  editorMillTop,
+  editorDeckToTop,
+  editorWaitingToDeck,
+  editorStartLive,
+  editorBackToSetup,
+  editorReadyForCheer,
+  editorTrial,
+  editorCloseTrial,
+  editorOddsOf,
+  editorUncountedNames,
+  buildEditorGame,
+  buildPlayer,
 };
