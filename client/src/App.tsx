@@ -17404,9 +17404,13 @@ function SoloCardTile({
   // ライブカードは縦枠で表示する。横向きのカード画像（約88:63）を90度回し、
   // 回転後の外接矩形が縦枠の内側に完全に入る大きさまで縮める。
   // object-cover は使わない（端が切れるため）。常に全体が見える。
+  // 枠いっぱいに敷く: 回転前の幅＝枠の高さ、回転前の高さ＝枠の幅にして、
+  // 90度回したときに縦枠の端から端までちょうど埋まるようにする。
   const liveImageStyle: React.CSSProperties = {
-    width: "min(98cqh, 137cqw)",
+    width: "100cqh",
+    height: "100cqw",
     maxWidth: "none",
+    aspectRatio: "auto",
     transform: "translate(-50%, -50%) rotate(90deg)",
   };
   const pressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -17517,11 +17521,13 @@ function SoloCardTile({
             fill ? "h-full" : "aspect-[5/7]"
           }`}
         >
+          {/* 横長の画像を回して縦枠に入れるので、小さい縮小版だと粗くなる。
+              ライブだけ大きい縮小版を使う。 */}
           <CardImage
-            size="small"
+            size="large"
             card={card}
             alt={`${card.name}（${card.cardNumber}）`}
-            className="absolute left-1/2 top-1/2 aspect-[88/63] object-contain"
+            className="absolute left-1/2 top-1/2 object-fill"
             style={liveImageStyle}
           />
         </span>
@@ -17972,6 +17978,11 @@ function SoloPlay({
       const entries = query.data?.entries;
       if (entries) {
         preloadCardImages(entries.map((e) => e.card.id), "small");
+        // ライブカードは大きい縮小版で表示するので、それも先読みする。
+        preloadCardImages(
+          entries.filter((e) => e.card.kind === "ライブ").map((e) => e.card.id),
+          "large",
+        );
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -18378,6 +18389,10 @@ function SoloPlay({
       preloadCardImages(
         mine.entries.map((e) => e.card.id),
         "small",
+      );
+      preloadCardImages(
+        mine.entries.filter((e) => e.card.kind === "ライブ").map((e) => e.card.id),
+        "large",
       );
       const a = buildPlayer(mine.deck.name, mine.entries);
       // 相手はカードを持たないダミー（効果の対象としてだけ存在し、番は持たない）。
