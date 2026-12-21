@@ -66,7 +66,7 @@ describe("代わりに: サイコーハート (PL!N-bp3-026)", () => {
 describe("代わりに: 夜空はなんでも知ってるの？ (PL!S-bp7-023)", () => {
   const steps = abilityOf(fixtureCard("PL!S-bp7-023"), 0).steps;
   // 2つ目の conditional（そうしたとき）の中身だけを直接動かす
-  const inner = (steps[1] as { steps: never[] }).steps;
+  const inner = (steps[1] as unknown as { steps: never[] }).steps;
   function bonus(own: number, opp: number): number {
     const game = makeGame();
     const card = fixtureCard("PL!S-bp7-023");

@@ -39,4 +39,29 @@ describe("見やすいログ", () => {
       expect(labels.some((l) => l.startsWith("控え室へ"))).toBe(true);
     }
   });
+
+  test("ライブセットは「ライブに N枚セット → N枚ドロー」の1行にまとまる", () => {
+    const deck = Array.from({ length: 20 }, (_, i) => play(makeCard({ name: `山札${i}` })));
+    const hand = Array.from({ length: 4 }, (_, i) => play(makeCard({ name: `手札${i}` })));
+    const g = makeGame({
+      config: { myDeckId: 1, mode: "solo" },
+      players: [makePlayer({ deck, hand }), makePlayer({ dummy: true })],
+    });
+    engine.drawCards(g, 0, 1, "ドローフェイズ"); // 記録の起点
+    g.phase = "liveSet";
+    g.actor = 0;
+    const uids = g.players[0].hand.slice(0, 3).map((c) => c.uid);
+    for (const uid of uids) engine.setLiveCard(g, 0, uid);
+    engine.unsetLiveCard(g, 0, uids[2]!);
+    engine.setLiveCard(g, 0, uids[2]!);
+    engine.finishLiveSet(g, 0);
+    const model = buildLogModel(g.events ?? []);
+    const live = model.find((t) => t.turn === 1)?.live ?? [];
+    const texts = live.map((r) => (r.type === "event" ? r.text : ""));
+    expect(texts.filter((x) => /セット|ドロー/.test(x))).toEqual(["ライブに 3枚セット → 3枚ドロー"]);
+    const row = live[0];
+    if (row?.type === "event") {
+      expect(row.links.map((l) => l.label)).toEqual(["セット 3枚", "ドロー 3枚"]);
+    }
+  });
 });

@@ -198,6 +198,10 @@ export function buildLogModel(events: SoloLogEvent[]): TurnModel[] {
     return t;
   };
   turnOf(0);
+  // ライブセット（1枚ずつ置く・戻す・確定・置いた枚数だけドロー）は
+  // 「ライブに N枚セット → N枚ドロー」の1行にまとめる。
+  let liveSet: { turn: number; row: EventRow; cards: Map<number, LogCardRef>; context: string } | null = null;
+  const liveSetText = (n: number) => (n > 0 ? `ライブに ${n}枚セット` : "ライブのセットなし");
   for (const ev of events) {
     const turnNo = ev.phase === "setup" ? 0 : ev.turn;
     const t = turnOf(turnNo);
@@ -224,6 +228,46 @@ export function buildLogModel(events: SoloLogEvent[]): TurnModel[] {
     }
     const list = ev.phase === "main" ? t.main : t.live;
     const context = `T${ev.turn} ${PHASE_NAME[ev.phase]}${ev.ability ? ` ・ ${ev.ability.cardName}の【${ev.ability.trigger}】` : ""}`;
+    if (!ev.ability && ev.phase === "live") {
+      const placing = /^カードを裏向きにセット（\d+枚目）$|^セットしたカードを手札に戻した/.test(text);
+      const confirm = /^カード\d+枚のセットを確定$|^カードを\d+枚裏向きにセット$/.test(text);
+      if (placing || confirm) {
+        if (!liveSet || liveSet.turn !== turnNo) {
+          const row: EventRow = { type: "event", key: `ls-${ev.seq}`, text: "", chips: [], links: [] };
+          list.push(row);
+          liveSet = { turn: turnNo, row, cards: new Map(), context };
+        }
+        for (const m of visibleMoves(ev)) {
+          if (m.to === "liveZone") for (const c of m.cards) liveSet.cards.set(c.uid, c);
+          if (m.from === "liveZone" && m.to === "hand") for (const c of m.cards) liveSet.cards.delete(c.uid);
+        }
+        const cards = [...liveSet.cards.values()];
+        liveSet.row.text = liveSetText(cards.length);
+        liveSet.row.links =
+          cards.length > 0
+            ? [{ key: `${liveSet.row.key}-set`, label: `セット ${cards.length}枚`, title: `ライブにセットしたカード ${cards.length}枚`, context, cards }]
+            : [];
+        continue;
+      }
+      const draw = /^ライブセットで(\d+)枚ドロー/.exec(text);
+      if (draw && liveSet && liveSet.turn === turnNo) {
+        const drawn = visibleMoves(ev)
+          .filter((m) => m.from === "deck" && m.to === "hand")
+          .flatMap((m) => m.cards);
+        liveSet.row.text = `${liveSetText(liveSet.cards.size)} → ${draw[1]}枚ドロー`;
+        if (drawn.length > 0) {
+          liveSet.row.links.push({
+            key: `${liveSet.row.key}-draw`,
+            label: `ドロー ${drawn.length}枚`,
+            title: `ライブセットで引いたカード ${drawn.length}枚`,
+            context: liveSet.context,
+            cards: drawn,
+          });
+        }
+        liveSet = null;
+        continue;
+      }
+    }
     if (ev.ability) {
       const last = list[list.length - 1];
       let box: AbilityRow;
