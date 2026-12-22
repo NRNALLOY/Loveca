@@ -67,16 +67,6 @@ body {
 @media (min-width: 1024px) {
   body { background-size: 32px 32px; }
 }
-/* 画面のいちばん上の虹色の線（高さ3px）。 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0 0 auto 0;
-  height: 3px;
-  z-index: 100;
-  pointer-events: none;
-  background: linear-gradient(90deg, #e5007e, #00a3d9 38%, #f2b400 70%, #9b6cff);
-}
 
 /*
  * スマホで画面が左右に振れないよう横方向を固定する。

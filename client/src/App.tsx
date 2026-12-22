@@ -1319,6 +1319,8 @@ function Catalog({
   const [unit, setUnit] = useState("");
   const [costMin, setCostMin] = useState("");
   const [costMax, setCostMax] = useState("");
+  const [bladeMin, setBladeMin] = useState("");
+  const [bladeMax, setBladeMax] = useState("");
   const [dedupe, setDedupe] = useState(true);
   // レアリティP優先は初期状態でチェック済み。
   const [pOnly, setPOnly] = useState(true);
@@ -1346,6 +1348,8 @@ function Catalog({
     unit,
     costMin: costMin ? Number(costMin) : null,
     costMax: costMax ? Number(costMax) : null,
+    bladeMin: bladeMin ? Number(bladeMin) : null,
+    bladeMax: bladeMax ? Number(bladeMax) : null,
     dedupe,
     pOnly,
     bladeHeart,
@@ -1392,6 +1396,8 @@ function Catalog({
     (unit ? 1 : 0) +
     (costMin ? 1 : 0) +
     (costMax ? 1 : 0) +
+    (bladeMin ? 1 : 0) +
+    (bladeMax ? 1 : 0) +
     (bladeHeart ? 1 : 0) +
     (drawBladeHeart ? 1 : 0) +
     (liveScore ? 1 : 0) +
@@ -1413,6 +1419,8 @@ function Catalog({
     setUnit("");
     setCostMin("");
     setCostMax("");
+    setBladeMin("");
+    setBladeMax("");
     setDedupe(true);
     setPOnly(true);
     setBladeHeart("");
@@ -1424,60 +1432,59 @@ function Catalog({
   };
   return (
     <section aria-label="カードリスト">
-      <div className="mb-3 flex items-start gap-2 border-b border-[var(--border)] pb-3">
-        <div className="min-w-0 flex-1">
-        {deckName ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1 basis-full min-[560px]:basis-52">
-              <p className="min-w-0 truncate font-bold">
+      <div className="mb-3 border-b border-[var(--border)] pb-3">
+        {/* 1行目: 編集中のデッキ名・「デッキを見る」・「欲しいものリスト」を横一列に並べる。 */}
+        <div className="flex items-center gap-2">
+          {deckName ? (
+            <>
+              <p className="min-w-0 flex-1 truncate font-bold">
                 編集中：<span className="font-black">{deckName}</span>
               </p>
-              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                <span
-                  className="rounded-full bg-[var(--good)] px-2 py-0.5 font-black text-white"
-                  role="status"
-                >
-                  自動保存
-                </span>
-                <span className="font-bold text-[var(--dim)]">{deckSummary}</span>
-                <span className="text-[var(--dim)]">カードを押すと詳細、＋／−で枚数変更（自動保存）</span>
-              </p>
-            </div>
-            <span className="ml-auto flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={onShowDeck}
                 aria-label={`編集中デッキ「${deckName}」を見る`}
-                className="shrink-0 whitespace-nowrap rounded-xl bg-[var(--accent)] px-5 py-3 text-base font-black text-[var(--on-accent)] shadow-md"
+                className="flex h-11 shrink-0 items-center whitespace-nowrap rounded-xl bg-[var(--accent)] px-3 text-sm font-black text-[var(--on-accent)] shadow-md"
               >
                 デッキを見る
               </button>
-            </span>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 basis-64 font-bold text-[var(--dim)]">
-              編集中のデッキがありません
-            </span>
-            <button
-              type="button"
-              onClick={onGoMyDecks}
-              className="shrink-0 rounded-xl bg-[var(--accent)] px-5 py-3 text-base font-black text-[var(--on-accent)] shadow-md"
-            >
-              マイデッキで選ぶ・作る
-            </button>
-          </div>
-        )}
+            </>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1 truncate font-bold text-[var(--dim)]">
+                デッキ未選択
+              </span>
+              <button
+                type="button"
+                onClick={onGoMyDecks}
+                className="flex h-11 shrink-0 items-center whitespace-nowrap rounded-xl bg-[var(--accent)] px-3 text-sm font-black text-[var(--on-accent)] shadow-md"
+              >
+                デッキを選ぶ・作る
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={onOpenWishlist}
+            aria-label="欲しいものリストを開く"
+            className="flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border-2 bg-[var(--surface)] px-3 text-sm font-black"
+            style={{ borderColor: WISH_PINK, color: WISH_PINK }}
+          >
+            欲しいものリスト
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onOpenWishlist}
-          aria-label="欲しいものリストを開く"
-          className="flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border-2 bg-[var(--surface)] px-3 text-sm font-black"
-          style={{ borderColor: WISH_PINK, color: WISH_PINK }}
-        >
-          欲しいものリスト
-        </button>
+        {deckName && (
+          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+            <span
+              className="rounded-full bg-[var(--good)] px-2 py-0.5 font-black text-white"
+              role="status"
+            >
+              自動保存
+            </span>
+            <span className="font-bold text-[var(--dim)]">{deckSummary}</span>
+            <span className="text-[var(--dim)]">カードを押すと詳細、＋／−で枚数変更（自動保存）</span>
+          </p>
+        )}
       </div>
       <div className="flex gap-2">
         <input
@@ -1492,7 +1499,10 @@ function Catalog({
         />
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="カードの種類">
+      <p className="mt-3 text-xs font-bold text-[var(--dim)]">
+        <span className="en-label mr-2">TYPE</span>カードの種類
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="カードの種類">
         {["", "メンバー", "ライブ", "エネルギー"].map((k) => (
           <Chip
             key={k || "all"}
@@ -1511,7 +1521,11 @@ function Catalog({
             {k === "エネルギー" ? "⚡ エネルギー" : k || "すべて"}
           </Chip>
         ))}
-        <span className="mx-1 hidden h-6 w-px bg-[var(--border)] sm:block" />
+      </div>
+      <p className="mt-3 text-xs font-bold text-[var(--dim)]">
+        <span className="en-label mr-2">SERIES</span>シリーズ
+      </p>
+      <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="シリーズ">
         <Chip
           tone="ink"
           active={groups.length === 0}
@@ -1811,6 +1825,36 @@ function Catalog({
               ))}
             </select>
           </label>
+          {(["min", "max"] as const).map((which) => (
+            <label key={which} className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
+              <span>
+                <span className="en-label mr-2">BLADE</span>
+                {which === "min" ? "所持ブレード下限" : "所持ブレード上限"}
+              </span>
+              <select
+                aria-label={which === "min" ? "所持ブレードの下限で絞り込む" : "所持ブレードの上限で絞り込む"}
+                value={which === "min" ? bladeMin : bladeMax}
+                onChange={(e) => {
+                  if (which === "min") setBladeMin(e.target.value);
+                  else setBladeMax(e.target.value);
+                  // 所持ブレードはメンバーだけの値。選んだら種類もメンバーへ切り替える。
+                  if (e.target.value) {
+                    setKind("メンバー");
+                    setLiveScore("");
+                  }
+                }}
+                className={selectClass}
+              >
+                <option value="">指定なし</option>
+                {(state.memberBlades ?? []).map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                    {which === "min" ? "以上" : "以下"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
             <span><span className="en-label mr-2">SCORE</span>スコア（ライブ）</span>
             <select

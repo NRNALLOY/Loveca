@@ -855,6 +855,8 @@ export interface PreparedCard {
 export interface CatalogFacets {
   units: Array<{ unit: string; group: string; count: number }>;
   memberCosts: number[];
+  /** メンバーの所持ブレード数（検索の選択肢）。 */
+  memberBlades: number[];
   liveScores: number[];
 }
 
@@ -939,6 +941,13 @@ export function buildCatalogCache(rows: CardRow[]): CatalogCache {
             .map((c) => c.cost as number),
         ),
       ].sort((a, b) => a - b),
+      memberBlades: [
+        ...new Set(
+          deduped
+            .filter((c) => c.kind === "メンバー" && c.blade !== null)
+            .map((c) => c.blade as number),
+        ),
+      ].sort((a, b) => a - b),
       liveScores: [
         ...new Set(
           deduped
@@ -993,6 +1002,9 @@ export interface CatalogSearchArgs {
   unit: string;
   costMin: number | null;
   costMax: number | null;
+  /** メンバーの所持ブレード数の下限・上限（null = 指定なし）。 */
+  bladeMin?: number | null;
+  bladeMax?: number | null;
   dedupe: boolean;
   pOnly: boolean;
   bladeHeart: string;
@@ -1043,6 +1055,10 @@ export function searchCatalog(
     if (args.costMin !== null && (c.cost === null || c.cost < args.costMin))
       continue;
     if (args.costMax !== null && (c.cost === null || c.cost > args.costMax))
+      continue;
+    if (args.bladeMin != null && (c.blade === null || c.blade < args.bladeMin))
+      continue;
+    if (args.bladeMax != null && (c.blade === null || c.blade > args.bladeMax))
       continue;
     // ブレードハート・所持/要求ハートはメンバーとライブの両方を対象にする。
     // 種類フィルター（すべて/メンバー/ライブ）がそのまま種類の絞り込みになる。
@@ -1611,6 +1627,7 @@ units: z.array(
 z.object({ unit: z.string(), group: z.string(), count: z.number()}),
 ),
 memberCosts: z.array(z.number()),
+memberBlades: z.array(z.number()),
 liveScores: z.array(z.number()),
 decks: z.array(deckSummarySchema),
 deckBackup: z
@@ -1664,6 +1681,7 @@ status: await refreshStatus(ctx, CARDS_REFRESH),
 totalCards: cards.length,
 units: catalog.facets.units,
 memberCosts: catalog.facets.memberCosts,
+memberBlades: catalog.facets.memberBlades,
 liveScores: catalog.facets.liveScores,
 decks,
 deckBackup: backup,
@@ -1699,6 +1717,8 @@ groups: z.array(z.string().max(40)).max(12).default([]),
 unit: z.string().max(40).default(""),
 costMin: z.number().int().min(0).max(30).nullable().default(null),
 costMax: z.number().int().min(0).max(30).nullable().default(null),
+bladeMin: z.number().int().min(0).max(30).nullable().default(null),
+bladeMax: z.number().int().min(0).max(30).nullable().default(null),
 dedupe: z.boolean().default(true),
 pOnly: z.boolean().default(false),
 bladeHeart: z.string().max(20).default(""),
