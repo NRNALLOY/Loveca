@@ -17,6 +17,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { OneScreen, SafeAreaTopScrim } from "./local/ui";
+import { useCardDrag, type DragSource } from "./local/cardDrag";
 import { actionFields } from "./local/fields";
 import {
   clearSoloHistory,
@@ -1260,7 +1261,7 @@ function Chip({
       aria-pressed={active}
       onClick={onClick}
       style={active ? { clipPath: "none", filter: "none" } : undefined}
-      className={`min-h-10 border px-3 py-1.5 text-sm font-bold ${
+      className={`min-h-10 border px-2.5 py-1.5 text-[13px] font-bold sm:px-3 sm:text-sm ${
         active
           ? tone === "ink"
             ? "border-[var(--ink)] bg-[var(--ink)] text-white"
@@ -1285,6 +1286,28 @@ const inputClass =
 // ---------------------------------------------------------------------------
 // カードリスト
 // ---------------------------------------------------------------------------
+
+/** ページの上へ戻るボタン。下へ進んだときだけ出す。 */
+function ScrollTopButton() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setShown((getPageScroller()?.scrollTop ?? 0) > 700);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  if (!shown) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => getPageScroller()?.scrollTo({ top: 0, behavior: "smooth" })}
+      aria-label="ページ上部へ移動"
+      className="fixed bottom-safe-offset-16 right-3 z-20 h-12 w-12 border border-[var(--cyan)] bg-white text-lg font-black shadow-lg lg:right-8"
+    >
+      ↑
+    </button>
+  );
+}
 
 function Catalog({
   state,
@@ -1339,7 +1362,9 @@ function Catalog({
   const [heartMins, setHeartMins] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   // 基本ハート／必要ハート: 色ごとに「1・2・3・4+・含まない」を押して選ぶ（同じ色は複数選択可）。
   const [heartCounts, setHeartCounts] = useState<HeartCountValue[][]>(EMPTY_HEART_COUNTS);
-  // 詳細検索（絞り込みパネル）は開閉せず、最初から固定で表示する。
+  // 詳しい絞り込み: PCは最初から開き、スマホは閉じてカードをすぐ見せる。
+  const [filterOpen, setFilterOpen] = useState(() => window.matchMedia(WIDE_QUERY).matches);
+  const searchTopRef = useRef<HTMLDivElement | null>(null);
 
   const filters = {
     keyword,
@@ -1434,10 +1459,10 @@ function Catalog({
     <section aria-label="カードリスト">
       <div className="mb-3 border-b border-[var(--border)] pb-3">
         {/* 1行目: 編集中のデッキ名・「デッキを見る」・「欲しいものリスト」を横一列に並べる。 */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 [&>button]:flex-1 sm:flex-nowrap sm:[&>button]:flex-none [&>button]:justify-center">
           {deckName ? (
             <>
-              <p className="min-w-0 flex-1 truncate font-bold">
+              <p className="min-w-0 basis-full truncate font-bold sm:flex-1 sm:basis-0">
                 編集中：<span className="font-black">{deckName}</span>
               </p>
               <button
@@ -1451,7 +1476,7 @@ function Catalog({
             </>
           ) : (
             <>
-              <span className="min-w-0 flex-1 truncate font-bold text-[var(--dim)]">
+              <span className="hidden min-w-0 flex-1 truncate font-bold text-[var(--dim)] sm:block">
                 デッキ未選択
               </span>
               <button
@@ -1482,11 +1507,11 @@ function Catalog({
               自動保存
             </span>
             <span className="font-bold text-[var(--dim)]">{deckSummary}</span>
-            <span className="text-[var(--dim)]">カードを押すと詳細、＋／−で枚数変更（自動保存）</span>
           </p>
         )}
       </div>
-      <div className="flex gap-2">
+      <div ref={searchTopRef} className="scroll-mt-4" />
+      <div className="sticky top-[env(safe-area-inset-top,0px)] z-20 -mx-4 flex gap-2 bg-[var(--bg)] px-4 py-2 lg:-mx-6 lg:px-6">
         <input
           {...FIELDS.searchCards.keyword}
           aria-label="カード名・テキスト・カードナンバーで検索"
@@ -1495,14 +1520,32 @@ function Catalog({
           onChange={(e) => {
             setKeyword(e.target.value);
           }}
-          className={`${inputClass} min-w-0 flex-1`}
+          className={`${inputClass} min-h-11 flex-1`}
         />
+        <button
+          type="button"
+          aria-expanded={filterOpen}
+          aria-controls="catalog-filters"
+          onClick={() => {
+            const next = !filterOpen;
+            setFilterOpen(next);
+            // 下まで見ている途中で開いたら、絞り込みの場所まで戻る。
+            if (next) searchTopRef.current?.scrollIntoView({ block: "start" });
+          }}
+          className={`min-h-11 shrink-0 border px-3 text-sm font-black ${
+            filterOpen || activeFilterCount > 0
+              ? "border-[var(--ink)] bg-[var(--ink)] text-white"
+              : "border-[var(--border)] bg-[var(--surface)]"
+          }`}
+        >
+          絞り込み{activeFilterCount > 0 ? ` ${activeFilterCount}` : ""} {filterOpen ? "▲" : "▼"}
+        </button>
       </div>
 
-      <p className="mt-3 text-xs font-bold text-[var(--dim)]">
+      <p className="mt-1 text-xs font-bold text-[var(--dim)]">
         <span className="en-label mr-2">TYPE</span>カードの種類
       </p>
-      <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="カードの種類">
+      <div className="mt-1.5 flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="カードの種類">
         {["", "メンバー", "ライブ", "エネルギー"].map((k) => (
           <Chip
             key={k || "all"}
@@ -1525,7 +1568,7 @@ function Catalog({
       <p className="mt-3 text-xs font-bold text-[var(--dim)]">
         <span className="en-label mr-2">SERIES</span>シリーズ
       </p>
-      <div className="mt-1.5 flex flex-wrap gap-2" role="group" aria-label="シリーズ">
+      <div className="mt-1.5 flex flex-wrap gap-1.5 sm:gap-2" role="group" aria-label="シリーズ">
         <Chip
           tone="ink"
           active={groups.length === 0}
@@ -1558,14 +1601,15 @@ function Catalog({
         })}
       </div>
 
-      <div
+      {filterOpen && <div
+        id="catalog-filters"
         aria-label="詳細検索"
-        className="mt-3 grid grid-cols-2 gap-3 border-y border-[var(--border)] py-3 sm:grid-cols-3"
+        className="mt-3 grid grid-cols-2 gap-3 border-y border-[var(--border)] py-3 sm:grid-cols-3 lg:grid-cols-6"
       >
           <div
             role="tablist"
             aria-label="検索の種類"
-            className="col-span-2 flex items-center gap-2 sm:col-span-3"
+            className="col-span-2 flex items-center gap-2 sm:col-span-3 lg:col-span-6"
           >
             {(
               [
@@ -1589,17 +1633,12 @@ function Catalog({
                 {key === "ability" && abilityTags.length > 0 ? `（${abilityTags.length}）` : ""}
               </button>
             ))}
-            {activeFilterCount > 0 ? (
-              <span className="text-xs font-bold text-[var(--accent)]">
-                {activeFilterCount}件適用中
-              </span>
-            ) : null}
           </div>
           {searchTab === "ability" ? (
             <>
-          <div className="col-span-2 sm:col-span-3">
+          <div className="col-span-2 sm:col-span-3 lg:col-span-6">
             <p className="text-xs font-bold text-[var(--dim)]">
-              能力（効果の種類）— 選んだものをすべて持つカードを表示
+              能力の種類
               {abilityTags.length > 0 ? (
                 <span className="ml-2 font-black text-[var(--accent)]">
                   {abilityTags.join("＋")}を選択中
@@ -1669,13 +1708,13 @@ function Catalog({
             </>
           ) : (
             <>
-          <div className="col-span-2 sm:col-span-3">
+          <div className="col-span-2 sm:col-span-3 lg:col-span-3">
             <p className="text-sm font-black text-[var(--text)]">
               <span className="en-label mr-2">HEART</span>
               基本ハート／必要ハート
             </p>
             <div
-              className="mt-1.5 flex flex-col gap-1.5"
+              className="mt-1.5 grid gap-1.5 xl:grid-cols-2"
               role="group"
               aria-label="基本ハート（メンバー）・必要ハート（ライブ）の色と個数で絞り込む（同じ色は複数選択可）"
             >
@@ -1710,10 +1749,10 @@ function Catalog({
             </div>
           </div>
 
-          <div className="col-span-2 sm:col-span-3">
+          <div className="col-span-2 sm:col-span-3 lg:col-span-3">
             <p className="text-xs font-bold text-[var(--dim)]">
               <span className="en-label mr-2">BLADE</span>
-              ブレードハート（メンバー／ライブ）— アイコンを1つだけ選択（ドローだけ重ねて選択可）
+              ブレードハート
               {bladeHeart || drawBladeHeart ? (
                 <span className="ml-2 font-black text-[var(--accent)]">
                   {[
@@ -1725,7 +1764,7 @@ function Catalog({
                   ]
                     .filter(Boolean)
                     .join("＋")}
-                  を選択中（もう一度押すと解除）
+                  を選択中
                 </span>
               ) : null}
             </p>
@@ -1790,7 +1829,7 @@ function Catalog({
           </div>
 
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
-            <span><span className="en-label mr-2">COST</span>コスト下限（メンバー）</span>
+            <span><span className="en-label mr-2">COST</span>コスト下限</span>
             <select
               aria-label="コスト下限で絞り込む"
               value={costMin}
@@ -1808,7 +1847,7 @@ function Catalog({
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
-            <span><span className="en-label mr-2">COST</span>コスト上限（メンバー）</span>
+            <span><span className="en-label mr-2">COST</span>コスト上限</span>
             <select
               aria-label="コスト上限で絞り込む"
               value={costMax}
@@ -1829,7 +1868,7 @@ function Catalog({
             <label key={which} className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
               <span>
                 <span className="en-label mr-2">BLADE</span>
-                {which === "min" ? "所持ブレード下限" : "所持ブレード上限"}
+                {which === "min" ? "ブレード下限" : "ブレード上限"}
               </span>
               <select
                 aria-label={which === "min" ? "所持ブレードの下限で絞り込む" : "所持ブレードの上限で絞り込む"}
@@ -1856,7 +1895,7 @@ function Catalog({
             </label>
           ))}
           <label className="flex flex-col gap-1 text-xs font-bold text-[var(--dim)]">
-            <span><span className="en-label mr-2">SCORE</span>スコア（ライブ）</span>
+            <span><span className="en-label mr-2">SCORE</span>スコア</span>
             <select
               aria-label="ライブカードのスコアで絞り込む"
               value={liveScore}
@@ -1903,24 +1942,7 @@ function Catalog({
 
             </>
           )}
-          <button
-            type="button"
-            onClick={resetSearch}
-            disabled={searchConditionCount === 0}
-            aria-label={
-              searchConditionCount > 0
-                ? `検索条件をリセット（${searchConditionCount}件適用中）`
-                : "検索条件をリセット（条件なし）"
-            }
-            className={`col-span-2 flex min-h-11 items-center justify-center self-end border border-dashed px-4 text-sm font-black transition-colors sm:col-span-2 ${
-              searchConditionCount > 0
-                ? "border-[var(--cyan)] bg-[var(--cyan)]/15 text-[var(--cyan-ink)]"
-                : "border-[var(--cyan)] bg-[var(--cyan)]/5 text-[var(--cyan-ink)] opacity-70"
-            }`}
-          >
-            ↺ 検索リセット{searchConditionCount > 0 ? `（${searchConditionCount}）` : ""}
-          </button>
-          <div className="col-span-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-3">
+          <div className="col-span-2 flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-3 lg:col-span-6">
             <label className="flex items-center gap-2 text-sm font-bold">
               <input
                 type="checkbox"
@@ -1944,10 +1966,7 @@ function Catalog({
                 }}
                 className="h-5 w-5 accent-[var(--accent)]"
               />
-              レアリティPのみ優先
-              <span className="text-xs font-normal text-[var(--dim)]">
-                （Pがないものは通常版）
-              </span>
+              レアリティPを優先
             </label>
             <label className="flex items-center gap-2 text-sm font-bold">
               <input
@@ -1957,12 +1976,13 @@ function Catalog({
                 onChange={(e) => setByProduct(e.target.checked)}
                 className="h-5 w-5 accent-[var(--accent)]"
               />
-              商品ごとに区切って表示
+              商品ごとに区切る
             </label>
           </div>
-      </div>
+      </div>}
 
-      <p className="mt-3 text-sm text-[var(--dim)]" role="status">
+      <div className="mt-3 flex min-h-9 items-center gap-3">
+      <p className="text-sm text-[var(--dim)]" role="status">
         {search.isPending || search.isPlaceholderData
           ? "読み込み中…"
           : search.error && searchCardsList.length === 0
@@ -1970,10 +1990,21 @@ function Catalog({
             : (
                 <>
                   <span className="font-orb mr-1 text-xl text-[var(--text)]">{searchTotal}</span>
-                  種が見つかりました
+                  種
                 </>
               )}
       </p>
+      {searchConditionCount > 0 && (
+        <button
+          type="button"
+          onClick={resetSearch}
+          aria-label={`検索条件をリセット（${searchConditionCount}件適用中）`}
+          className="ml-auto min-h-9 border border-[var(--cyan)] bg-[var(--cyan)]/10 px-3 text-sm font-black text-[var(--cyan-ink)]"
+        >
+          ↺ 条件をリセット
+        </button>
+      )}
+      </div>
       {search.error && (
         <button
           type="button"
@@ -2024,20 +2055,7 @@ function Catalog({
         </button>
       )}
 
-      <button
-        type="button"
-        onClick={() => {
-          // アプリ枠では window ではなく内側の要素がスクロールするため、
-          // ページ先頭の要素へ scrollIntoView する。
-          const top = document.getElementById("page-top");
-          if (top) top.scrollIntoView({ behavior: "smooth", block: "start" });
-          else window.scrollTo({ top: 0, behavior: "smooth" });
-        }}
-        aria-label="ページ上部へ移動"
-        className="cut fixed bottom-safe-offset-20 right-9 z-20 min-h-11 border border-[var(--cyan)] bg-white px-4 py-2.5 text-sm font-black text-[var(--text)] [filter:drop-shadow(0_4px_8px_rgba(0,117,156,0.3))] lg:right-[22rem] xl:right-[24.5rem]"
-      >
-        ↑ 上部へ
-      </button>
+      <ScrollTopButton />
     </section>
   );
 }
@@ -2966,7 +2984,10 @@ function MyDecks({
   onDeckDeleted: (id: number) => void;
   onGoCatalog: () => void;
 }) {
-  const [createTab, setCreateTab] = useState<"new" | "import">("new");
+  const [createTab, setCreateTab] = useState<"new" | "import" | null>(
+    // デッキがあるときは一覧を先に見せ、作る欄はボタンで開く。
+    state.decks.length === 0 ? "new" : null,
+  );
   const [newName, setNewName] = useState("");
   const [newGroup, setNewGroup] = useState("");
   const [importText, setImportText] = useState("");
@@ -3116,7 +3137,7 @@ function MyDecks({
         </h2>
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className={`font-bold ${state.deckBackup ? "text-[var(--good)]" : "text-[var(--dim)]"}`}>
-            {state.deckBackup ? "● " : ""}
+            {state.deckBackup ? "✓ " : ""}
             {state.deckBackup
               ? `自動バックアップ済み（${new Date(state.deckBackup.savedAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}）`
               : "デッキを作ると自動バックアップされます"}
@@ -3131,8 +3152,8 @@ function MyDecks({
           >
             {(
               [
-                ["new", "新規でデッキを作る"],
-                ["import", "デッキコードを取り込む"],
+                ["new", "＋ 新しいデッキ"],
+                ["import", "コードで取り込む"],
               ] as Array<["new" | "import", string]>
             ).map(([value, label]) => (
               <button
@@ -3141,11 +3162,11 @@ function MyDecks({
                 role="tab"
                 aria-selected={createTab === value}
                 aria-label={label}
-                onClick={() => setCreateTab(value)}
+                onClick={() => setCreateTab((prev) => (prev === value && state.decks.length > 0 ? null : value))}
                 className={`min-h-11 min-w-0 px-2 py-2.5 text-sm font-black sm:text-base ${
                   createTab === value
                     ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                    : "text-[var(--dim)]"
+                    : "text-[var(--accent)]"
                 }`}
               >
                 {label}
@@ -3153,7 +3174,7 @@ function MyDecks({
             ))}
           </div>
 
-          {createTab === "new" ? (
+          {createTab === null ? null : createTab === "new" ? (
             <form
               className="mt-3"
               role="tabpanel"
@@ -3169,7 +3190,7 @@ function MyDecks({
                 <input
                   {...FIELDS.createDeck.name}
                   aria-label="新しいデッキの名前（任意）"
-                  placeholder="デッキ名（任意・空欄なら261218104934のような日時名）"
+                  placeholder="デッキ名（空欄なら日時）"
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   className={`${inputClass} w-full min-w-0 sm:w-auto sm:flex-1`}
@@ -3195,9 +3216,6 @@ function MyDecks({
                   {createDeck.isPending ? "作成中…" : "デッキを作る"}
                 </button>
               </div>
-              <p className="mt-1.5 text-xs text-[var(--dim)]">
-                空欄なら日時名（YYMMDDhhmmss）。枚数とメモは自動保存されます。
-              </p>
             </form>
           ) : (
             <div
@@ -3205,15 +3223,12 @@ function MyDecks({
               role="tabpanel"
               aria-label="デッキコードを取り込む"
             >
-              <h3 className="font-black">デッキコード読み取り（ブシナビ／デッキログ）</h3>
-              <p className="mt-1 text-sm text-[var(--dim)]">
-                デッキコードかデッキログURLを貼ると、取り込んで編集中にします。
-              </p>
+              <h3 className="font-black">デッキコード（ブシナビ／デッキログ）</h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 <input
                   {...FIELDS.importDeckCode.code}
                   aria-label="デッキコードまたはデッキログURL"
-                  placeholder="デッキコード（例：7B9S9）または https://decklog.bushiroad.com/view/7B9S9"
+                  placeholder="デッキコード（例：7B9S9）かURL"
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value)}
                   className={`${inputClass} min-w-0 flex-1 basis-64`}
@@ -3240,7 +3255,7 @@ function MyDecks({
               </div>
               {importDeckCode.isPending && (
                 <p className="mt-2 text-sm text-[var(--dim)]" role="status">
-                  読み取り中です。時間がかかる場合があります。
+                  読み取り中…
                 </p>
               )}
               {codeImportResult && (
@@ -3249,8 +3264,8 @@ function MyDecks({
                 </p>
               )}
 
-              <div className="mt-4 border-t border-[var(--border)] pt-3">
-                <h3 className="font-black">リストを取り込む</h3>
+              <details className="mt-4 border-t border-[var(--border)] pt-3">
+                <summary className="cursor-pointer text-sm font-black text-[var(--dim)]">カード番号のリストから取り込む</summary>
                 <p className="mt-1 text-sm text-[var(--dim)]">
                   1行に「4 PL!-bp1-001-R」形式で貼ってください。
                 </p>
@@ -3285,7 +3300,7 @@ function MyDecks({
                     {importResult}
                   </p>
                 )}
-              </div>
+              </details>
             </div>
           )}
         </div>
@@ -3315,7 +3330,7 @@ function MyDecks({
           </p>
         ) : (
           <ul
-            className="mt-3 space-y-2"
+            className="mt-3 grid gap-2 lg:grid-cols-2 lg:gap-3"
             aria-label="保存したデッキ一覧"
           >
             {state.decks.map((d) => {
@@ -3865,11 +3880,7 @@ function DeckPopupContent({
               </span>
             </div>
             <p className="mt-1 text-sm text-[var(--dim)]" role="status">
-              {mode === "edit"
-                ? `枚数と構築メモは自動保存されます${updatedAt ? `・最終更新 ${formatDateTime(updatedAt)}` : ""}`
-                : updatedAt
-                  ? `最終更新 ${formatDateTime(updatedAt)}`
-                  : ""}
+              {updatedAt ? `最終更新 ${formatDateTime(updatedAt)}` : ""}
             </p>
           </div>
 
@@ -3894,9 +3905,6 @@ function DeckPopupContent({
                 placeholder="構築の狙い、採用理由、調整メモなど"
                 className="mt-1.5 w-full min-w-0 max-w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-base sm:text-sm"
               />
-              <p className="mt-1 text-xs text-[var(--dim)]">
-                メモ変更ではデッキコードは消えません。
-              </p>
             </div>
           ) : (
             note && (
@@ -4214,7 +4222,7 @@ function SavedDeckPopup({
 // ---------------------------------------------------------------------------
 
 function getPageScroller(): HTMLElement | null {
-  return document.querySelector<HTMLElement>("[data-generated-space-root]");
+  return document.scrollingElement as HTMLElement | null;
 }
 // ---------------------------------------------------------------------------
 // 一人回し（ソロプレイ）
@@ -17521,15 +17529,23 @@ function SoloCardTile({
   };
   const pressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const longPressed = useRef(false);
+  const pressAt = useRef({ x: 0, y: 0 });
   const pressHandlers = onLongPress
     ? {
-        onPointerDown: () => {
+        onPointerDown: (e: React.PointerEvent) => {
           longPressed.current = false;
+          pressAt.current = { x: e.clientX, y: e.clientY };
           clearTimeout(pressTimer.current);
           pressTimer.current = setTimeout(() => {
             longPressed.current = true;
             onLongPress();
           }, 500);
+        },
+        // 指が動いたら「つまんで移動」なので、長押しの詳細は出さない。
+        onPointerMove: (e: React.PointerEvent) => {
+          if (Math.hypot(e.clientX - pressAt.current.x, e.clientY - pressAt.current.y) >= 8) {
+            clearTimeout(pressTimer.current);
+          }
         },
         onPointerUp: () => clearTimeout(pressTimer.current),
         onPointerLeave: () => clearTimeout(pressTimer.current),
@@ -17784,7 +17800,7 @@ function SoloCardPager({
           ‹ 前へ
         </button>
         <span className="text-xs font-black" aria-live="polite">
-          {page + 1} / {pages.length} ページ（左右スライド）
+          {page + 1} / {pages.length}
         </span>
         <button
           type="button"
@@ -18573,6 +18589,9 @@ function SoloPlay({
     optionalWaitUids?: number[];
   } | null>(null);
   // エールでめくれたカードは画面中央に出す。詳細はボタンから確認する。
+  // つまんで動かしている最中のカード。
+  const [dragging, setDragging] = useState<DragSource | null>(null);
+  const playDropRef = useRef<((uid: number, area: number) => void) | null>(null);
   const [cheerCenterSide, setCheerCenterSide] = useState<Side | null>(null);
   const cheerSignatureRef = useRef<string | null>(null);
   const myDeckPreloadQuery = useQuery({
@@ -19674,7 +19693,7 @@ function SoloPlay({
         <div className="mt-3">
           <p className="text-sm font-black">{prompt.title}</p>
           <p className="mt-1 text-xs text-[var(--dim)]">
-            カードを選ぶと盤面に戻ります。登場エリアは盤面をタップしてください。
+            カードを選んだあと、盤面で登場エリアをタップします。
           </p>
           <SoloCardPager
             label="登場させるメンバー"
@@ -19943,15 +19962,16 @@ function SoloPlay({
   // 中央バーではなく、手番プレイヤーの手札のすぐ上に置く（ユーザーの
   // 指示で「メイン終了」を手札近くへ移動）。盤面全体の枠は変えず、
   // 手札行の上に36pxの行を確保し、ステージ側がその分だけ縮む。
-  const renderMainActions = (g: SoloGame) => {
+  /** 今できる操作のひとこと（スマホは手札の見出しの横、PCは操作ボタンの横）。 */
+  const phaseHint = (g: SoloGame): string => {
+    if (g.editor || g.activeResolution || pendingList(g).length > 0) return "";
+    if (g.phase === "liveSet") return "ライブ枠へドラッグ（ダブルタップでも可）";
+    if (g.phase !== "normal") return "";
     const playing =
       playSelection?.side === g.actor
         ? g.players[g.actor].hand.find((c) => c.uid === playSelection.uid)
         : undefined;
-    return (
-      <>
-        <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-          {playing
+    return playing
             ? (() => {
                 const waitEffect = constantEffectsOf(playing.card).find(
                   (e) =>
@@ -19974,8 +19994,19 @@ function SoloPlay({
                     ? "2人目のバトン元にタッチ（同じメンバーで1人バトン）"
                     : `「${playing.card.name}」の登場エリアにタッチ`;
               })()
-            : "手札を選んでエリアにタッチ"}
-        </p>
+            : g.turn === 1 && g.players[0].stage.every((m) => !m) ? "カードを枠へドラッグ（タップでも可）" : "";
+  };
+
+  const renderMainActions = (g: SoloGame) => {
+    const playing =
+      playSelection?.side === g.actor
+        ? g.players[g.actor].hand.find((c) => c.uid === playSelection.uid)
+        : undefined;
+    return (
+      <>
+        {wideScreen && phaseHint(g) && (
+          <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">{phaseHint(g)}</p>
+        )}
         {playing &&
           constantEffectsOf(playing.card).some((e) => e.kind === "optionalPlayCost") && (
             <button
@@ -20102,9 +20133,6 @@ function SoloPlay({
     if (g.phase === "mulligan") {
       return (
         <>
-          <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-            戻すカードをタップ（「詳細」でカード確認）
-          </p>
           <button
             type="button"
             className={primaryButtonClass}
@@ -20124,9 +20152,9 @@ function SoloPlay({
       const setCount = g.players[g.actor].liveZone.length;
       return (
         <>
-          <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-            ダブルタップでセット
-          </p>
+          {wideScreen && (
+            <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">{phaseHint(g)}</p>
+          )}
           <button
             type="button"
             className={primaryButtonClass}
@@ -20372,16 +20400,26 @@ function SoloPlay({
     // メンバー登場: 手札で選んだメンバーを、登場エリア（空き）または
     // バトン元のメンバー（在場中）にタッチしてそのまま登場させる。
     // 確認シートは出さない。
-    const playingEntry =
+    const currentSelection = playSelection;
+    const selectedEntry =
       playSelection?.side === side
         ? p.hand.find((c) => c.uid === playSelection.uid)
         : undefined;
+    // 手札をつまんでいる間は、タップで選んだときと同じように置ける枠を示す。
+    const playingEntry =
+      dragging?.zone === "hand"
+        ? p.hand.find((c) => c.uid === dragging.uid)
+        : selectedEntry;
     const canPlayHere =
       isActor &&
       g.phase === "normal" &&
       !hasPendingAbilities(g) &&
       playingEntry?.card.kind === "メンバー";
-    const playToArea = (area: number) => {
+    const playToArea = (
+      area: number,
+      playingEntry = selectedEntry,
+      playSelection = currentSelection,
+    ) => {
       if (!playingEntry || !playSelection) return;
       const existing = p.stage[area] ?? null;
       // P-022 （南 ことり): with the optional cost ON, taps on eligible
@@ -20480,6 +20518,17 @@ function SoloPlay({
         setPlaySelection(null);
       }
     };
+    playDropRef.current = (uid, area) => {
+      const entry = p.hand.find((c) => c.uid === uid);
+      if (!entry) return;
+      // 任意コストなどを先に選んでいたら、その内容を引き継ぐ。
+      const selection =
+        playSelection?.side === side && playSelection.uid === uid
+          ? playSelection
+          : { side, uid };
+      if (selection !== playSelection) setPlaySelection(null);
+      playToArea(area, entry, selection);
+    };
     const playTargetInfo = (area: number) => {
       if (!canPlayHere || !playingEntry) return null;
       const existing = p.stage[area] ?? null;
@@ -20526,8 +20575,9 @@ function SoloPlay({
         className={`flex h-full min-h-0 [container-type:inline-size] ${
           wideScreen
             ? "overflow-hidden [--hw:min(calc((150cqw-42px)/8),9rem)] lg:[--hw:min(calc((100cqw-42px)/7),11rem)]"
-            : "overflow-hidden [--hw:min(86px,calc(100cqw/4))]"
+            : "overflow-hidden [--hw:min(104px,calc(100cqw/3.6))]"
         }`}
+        data-drop="hand"
         aria-label={`${SIDE_NAMES[side]}の手札${p.hand.length}枚`}
       >
         {p.hand.map((c, handIndex) => {
@@ -20539,6 +20589,7 @@ function SoloPlay({
             <div
               key={c.uid}
               data-hand-uid={c.uid}
+              {...dragProps("hand", c.uid)}
               style={{
                 width: "var(--hw)",
                 marginLeft:
@@ -20728,7 +20779,7 @@ function SoloPlay({
     // 文字はカードに重ねない。空き枠の中だけに位置ラベルを出す。
     const stageRow = (
       <div
-className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
+        className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:gap-3"
         aria-label={`${SIDE_NAMES[side]}のステージ`}
       >
         {p.stage.map((m, area) => {
@@ -20739,7 +20790,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             m && playSelection?.optionalWaitUids?.includes(m.uid),
           );
           return (
-            <div key={area} className="flex min-h-0 min-w-0 flex-col">
+            <div key={area} data-drop={`stage-${area}`} className="flex min-h-0 min-w-0 flex-col">
             <div
               className={`relative min-h-0 min-w-0 flex-1 pb-6 [container-type:size] ${
                 target && !target.legal ? "opacity-60" : ""
@@ -20767,6 +20818,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                     </span>
                   )}
                   <span
+                    {...dragProps("stage", m.uid)}
                     className={`absolute inset-0 ${enterFx.has(m.uid) ? "enter-bounce" : ""}`}
                   >
                   <SoloCardTile
@@ -20936,15 +20988,15 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                   }`}
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
-                  {target.legal ? "ここに置けます" : "置けません"}
+                  {target.legal ? "ここに置く" : "置けません"}
                 </button>
               ) : (
                 <div
                   aria-hidden="true"
-                  className="lcorner absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
+                  className="lcorner absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center whitespace-nowrap border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
-                  メンバーを置く
+                  メンバー
                 </div>
               )}
               {boardInfo?.badge && !m && (
@@ -20966,7 +21018,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               {/* カードのすぐ下に LEFT / CENTER / RIGHT（CENTERだけピンク）。 */}
               <span
                 aria-hidden="true"
-                className={`font-orb pointer-events-none absolute inset-x-0 text-center text-[11px] tracking-[0.3em] lg:text-sm ${area === 1 ? "text-[var(--accent)]" : "text-[var(--cyan-ink)]"}`}
+                className={`font-orb pointer-events-none absolute inset-x-0 text-center [@media(max-height:660px)]:hidden lg:!block text-[11px] tracking-[0.3em] lg:text-sm ${area === 1 ? "text-[var(--accent)]" : "text-[var(--cyan-ink)]"}`}
                 style={{ top: "calc(50% + min(49cqw, 49.7cqh) + 6px)" }}
               >
                 {["LEFT", "CENTER", "RIGHT"][area]}
@@ -21022,6 +21074,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <div className="flex h-full min-h-0 gap-1.5">
         <div
           className="grid min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-4"
+          data-drop="liveZone"
           aria-label={`${SIDE_NAMES[side]}のセットエリア`}
         >
           {[0, 1, 2].map((i) => {
@@ -21030,6 +21083,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               <div
                 key={i}
                 className="relative min-h-0 min-w-0 [container-type:size]"
+                {...(slot ? dragProps("liveZone", slot.uid) : {})}
               >
                 {slot ? (
                   <>
@@ -21075,10 +21129,10 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                 ) : (
                   <span
                     aria-hidden="true"
-                    className="lcorner absolute left-1/2 top-1/2 flex aspect-[7/5] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
+                    className="lcorner absolute left-1/2 top-1/2 flex aspect-[7/5] -translate-x-1/2 -translate-y-1/2 items-center justify-center whitespace-nowrap border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
                     style={{ width: "min(100cqw, 140cqh)" }}
                   >
-                    ライブカード
+                    ライブ
                   </span>
                 )}
               </div>
@@ -21093,6 +21147,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <button
         type="button"
         data-deck-anchor={side}
+        data-drop="deck"
         aria-label={`山札${p.deck.length}枚（押すと中身を表示）`}
         onClick={() => setListZone({ side, zone: "deck" })}
         className="flex min-h-0 flex-col items-center"
@@ -21119,6 +21174,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <button
         type="button"
         aria-label={`${SIDE_NAMES[side]}の控え室${p.waiting.length}枚を見る`}
+        data-drop="waiting"
         onClick={() => setListZone({ side, zone: "waiting" })}
         className="flex min-h-0 flex-col items-center"
       >
@@ -21156,9 +21212,9 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           style={{ gridTemplateRows: "minmax(96px, 17%) minmax(0, 1fr) auto minmax(110px, 23%)" }}
         >
           <div className="flex min-h-0 gap-4">
-            <p className="flex w-32 shrink-0 flex-col items-end justify-center text-right leading-tight">
-              <span className="en-label">LIVE ZONE</span>
-              <span className="text-sm font-black">ライブカード置き場</span>
+            <p className="flex w-16 shrink-0 flex-col justify-center leading-tight">
+              <span className="en-label">LIVE</span>
+              <span className="text-sm font-black">ライブ</span>
             </p>
             <div className="min-h-0 min-w-0 flex-1">{setRow}</div>
             <div className="w-[250px] shrink-0 self-start xl:w-[270px]">{probaPanel(false)}</div>
@@ -21205,12 +21261,13 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <>
         <section
           aria-label={`${SIDE_NAMES[side]}の盤面`}
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+124px)]"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-2 py-1.5"
         >
           {/* いちばん上の段: 左に成功ライブ置き場、右に成功確率とハート・ブレードの集計。 */}
-          <div className="flex min-h-0 gap-1.5" style={{ flex: "0 0 14%" }}>
+          <div className="flex h-[88px] shrink-0 gap-1.5">
             <section
               aria-label={`成功ライブ置き場 ${p.success.length}/3`}
+              data-drop="success"
               className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 border border-[var(--border)] bg-white/80 px-1.5 py-1"
             >
               <button
@@ -21251,16 +21308,13 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             </section>
             <div className="flex min-h-0 min-w-0 flex-1 [&>section]:min-w-0 [&>section]:flex-1">{probaPanel(true)}</div>
           </div>
-          <p className="flex items-baseline gap-2 leading-none">
-            <span className="en-label">LIVE ZONE</span>
-            <span className="text-xs font-black">ライブカード置き場</span>
-          </p>
-          <div className="min-h-0" style={{ flex: "0 0 13%" }}>{setRow}</div>
+          <div className="min-h-0" style={{ flex: "0 0 16%" }}>{setRow}</div>
           <div className="min-h-0 flex-1">{stageRow}</div>
           <div className="flex shrink-0 items-stretch gap-1.5">
             <button
               type="button"
               data-deck-anchor={side}
+        data-drop="deck"
               aria-label={`山札${p.deck.length}枚（押すと中身を表示）`}
               onClick={() => setListZone({ side, zone: "deck" })}
               className="min-h-11 shrink-0 bg-[var(--ink)] px-3 text-sm font-black text-white"
@@ -21270,7 +21324,8 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             <button
               type="button"
               aria-label={`${SIDE_NAMES[side]}の控え室${p.waiting.length}枚を見る`}
-              onClick={() => setListZone({ side, zone: "waiting" })}
+              data-drop="waiting"
+        onClick={() => setListZone({ side, zone: "waiting" })}
               className="min-h-11 shrink-0 border border-[var(--cyan)] bg-[var(--cyan)]/10 px-3 text-sm font-black text-[var(--cyan-ink)]"
             >
               控え室 <span className="font-orb text-base">{p.waiting.length}</span> ›
@@ -21283,15 +21338,17 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               </strong>
             </div>
           </div>
-          <p className="shrink-0 text-xs font-black">
-            手札 <span className="font-orb">{p.hand.length}</span>
-            <span className="ml-2 font-bold text-[var(--dim)]">選んでエリアをタッチ ・ 選んだカードの「詳細」で確認</span>
+          <p className="flex shrink-0 items-baseline gap-2 text-xs font-black leading-tight">
+            <span className="shrink-0">
+              手札 <span className="font-orb">{p.hand.length}</span>
+            </span>
+            <span className="min-w-0 truncate font-bold text-[var(--dim)]">{phaseHint(g)}</span>
           </p>
-          <div className="min-h-0" style={{ flex: "0 0 19%" }}>{handRow}</div>
+          <div className="min-h-0" style={{ flex: "0 0 23%" }}>{handRow}</div>
         </section>
         <div
           aria-label="進行操作"
-          className="fixed inset-x-0 bottom-0 z-30 flex flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] [&>button:last-child]:min-h-12 [&>button:last-child]:flex-1 [&>button:last-child]:text-base [&>p]:order-first [&>p]:basis-full [&>p]:text-xs [&>p]:leading-tight [&>p]:text-[var(--dim)]"
+          className="z-20 flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] [&>button:last-child]:min-h-12 [&>button:last-child]:flex-1 [&>button:last-child]:text-base [&>p]:order-first [&>p]:basis-full [&>p]:text-xs [&>p]:leading-tight [&>p]:text-[var(--dim)]"
         >
           {actionButtons}
         </div>
@@ -21365,6 +21422,24 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         }
         fireAutoEvent(g, { type: "stateCheck" });
       }
+    });
+    setSheet(null);
+  };
+
+  // 手動補助: ステージのメンバーを別のエリアへ動かす（いたメンバーとは入れ替え）。
+  const swapStageMember = (side: Side, uid: number, area: number) => {
+    apply((x) => {
+      const pp = x.players[side];
+      const from = pp.stage.findIndex((m) => m?.uid === uid);
+      if (from < 0) return;
+      const tmp = pp.stage[from] ?? null;
+      const other = pp.stage[area] ?? null;
+      pp.stage[from] = other;
+      pp.stage[area] = tmp;
+      // P-005: manual movement is a real area change (no source card).
+      if (tmp) recordAreaMoved(x, side, tmp, from, area);
+      if (other) recordAreaMoved(x, side, other, area, from);
+      soloLog(x, `${sideLabel(x, side)}: 「${tmp?.card.name ?? ""}」を${AREA_NAMES[area]}へ移動（効果処理）`);
     });
     setSheet(null);
   };
@@ -21492,9 +21567,9 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       >
         <section className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl bg-[var(--surface)] text-[var(--text)] shadow-2xl sm:rounded-2xl">
           <div className="shrink-0 px-4 pb-2 pt-4">
-            <h3 className="text-lg font-black">{sideLabel(g, g.actor)}のマリガン</h3>
+            <h3 className="text-lg font-black">マリガン</h3>
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-              引き直したいカードをタップして選び、下のボタンで確定します。選ばなければ「キープ」です。
+              引き直すカードを選んでください
             </p>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-2">
@@ -21526,7 +21601,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           </div>
           <div className="flex shrink-0 items-center justify-end gap-3 border-t border-[var(--border)] bg-[var(--surface)] px-4 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]">
             <span className="min-w-0 flex-1 text-sm font-bold text-[var(--dim)]">
-              {selected.size > 0 ? `${selected.size}枚を戻す` : "戻すカードなし"}
+              {selected.size > 0 ? `${selected.size}枚を選択中` : ""}
             </span>
             <button
               type="button"
@@ -21557,7 +21632,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           <div className="shrink-0 px-4 pb-2 pt-4">
             <h3 className="text-lg font-black">発動する順番を選んでください</h3>
             <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-              {items.length}件の能力が同時に発動しています。先に解決する能力をタップしてください（残りは続けて選びます）。
+              {items.length}件の能力が同時に発動しています。先に解決する能力を選んでください。
             </p>
           </div>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-2">
@@ -21797,7 +21872,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           </p>
           <p className="mt-1 text-xs text-[var(--dim)]">
             {score !== null && score !== undefined ? `今回のスコア ${score}。` : ""}
-            選んだカードが成功ライブになります（現在{p.success.length}/3枚）。置かないことも選べます。残りは控え室へ行きます。
+            残りのカードは控え室へ行きます。
           </p>
           <SoloCardPager
             cols={2}
@@ -22055,12 +22130,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             </div>
           </div>
 
-          {sheet.zone === "hand" && card.kind === "メンバー" && (
-            <p className="mt-3 text-xs text-[var(--dim)]">
-              登場は確認画面ではなく、手札でこのメンバーを選んでから登場エリアにタッチしてください。バトンタッチはバトン元のメンバーにタッチします（自分のメインフェイズのみ。カード効果で登場させる場合は「効果処理」をONにしてください）。
-            </p>
-          )}
-
           {stageMember?.enteredFrom === "waiting" && (
             <p className="mt-3 text-xs font-bold text-[var(--dim)]">
               控え室から登場
@@ -22085,11 +22154,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                     カード{stageMember.underCards?.length ?? 0}枚
                   </span>
                 </p>
-                {(stageMember.underEnergy?.length ?? 0) > 0 && (
-                  <p className="mt-1 text-xs text-[var(--dim)]">
-                    離脱時、下のエネルギーはエネルギーデッキへ、下のカードは控え室へ戻ります。
-                  </p>
-                )}
                 {(stageMember.underCards?.length ?? 0) > 0 && (
                   <div className="mt-2 grid grid-cols-4 gap-2">
                     {(stageMember.underCards ?? []).map((under) => (
@@ -22185,23 +22249,9 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                 {[0, 1, 2]
                   .filter((area) => p.stage[area]?.uid !== sheet.uid)
                   .map((area) =>
-                    opButton(`${AREA_NAMES[area]}へ移動（入替）`, () => {
-                      apply((x) => {
-                        const pp = x.players[sheet.side];
-                        const from = pp.stage.findIndex((m) => m?.uid === sheet.uid);
-                        if (from < 0) return;
-                        const tmp = pp.stage[from] ?? null;
-                        const other = pp.stage[area] ?? null;
-                        pp.stage[from] = other;
-                        pp.stage[area] = tmp;
-                        // P-005: manual movement is a real area change
-                        // (no source card).
-                        if (tmp) recordAreaMoved(x, sheet.side, tmp, from, area);
-                        if (other) recordAreaMoved(x, sheet.side, other, area, from);
-                        soloLog(x, `${sideLabel(x, sheet.side)}: 「${card.name}」を${AREA_NAMES[area]}へ移動（効果処理）`);
-                      });
-                      setSheet(null);
-                    }),
+                    opButton(`${AREA_NAMES[area]}へ移動（入替）`, () =>
+                      swapStageMember(sheet.side, sheet.uid, area),
+                    ),
                   )}
               </div>
             </div>
@@ -22795,11 +22845,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               ✕
             </button>
           </div>
-          <p className="mt-1 text-xs text-[var(--dim)]">
-            {listZone.zone === "cheer"
-              ? "エールで公開されたカードです。タップすると大きく確認できます。"
-              : "タップするとカードを確認できます。回収などの移動は「効果処理」ONのときだけ行えます。"}
-          </p>
           {listZone.zone === "deck" && list.length > 0 && (
             // 山札に残っているカードのブレードハート内訳（エールの見込みの目安）。
             <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
@@ -22914,8 +22959,9 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
 
   /** 選んでいるカードを置く（置けたら選択を外す）。 */
   const editorPlaceSelected = (dest: EditorSpot) => {
-    if (edSel === null) return;
-    const uid = edSel;
+    if (edSel !== null) editorPlaceCard(edSel, dest);
+  };
+  const editorPlaceCard = (uid: number, dest: EditorSpot) => {
     if (apply((x) => editorPlace(x, uid, dest))) {
       setEdSel(null);
       setEdSwap(null);
@@ -22966,19 +23012,19 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             {text}
           </span>
         </p>
-        <p className={`min-w-0 font-bold leading-tight text-[var(--dim)] ${compact ? "truncate text-[9px]" : "text-[11px]"}`}>
+        <p className={`min-w-0 font-bold leading-tight text-[var(--dim)] ${compact ? "truncate text-[10px]" : "text-[11px]"} ${compact && odds.uncounted.length > 0 ? "hidden" : ""}`}>
           {odds.chance === null
-            ? "ライブカード置き場にライブを置くと計算します"
+            ? "ライブを置くと計算します"
             : setup
-              ? "ライブ開始時の効果はまだ入っていません"
-              : "ライブ開始時の効果を処理した後の成功率"}
+              ? "ライブ開始時の効果は未反映"
+              : "ライブ開始時の効果を反映済み"}
         </p>
         {odds.uncounted.length > 0 && (
           <p
-            className={`min-w-0 font-black leading-tight text-[var(--bad)] ${compact ? "truncate text-[9px]" : "text-[11px]"}`}
+            className={`min-w-0 font-black leading-tight text-[var(--bad)] ${compact ? "line-clamp-2 text-[10px]" : "text-[11px]"}`}
             title={odds.uncounted.map((n) => `「${n}」`).join("")}
           >
-            {odds.uncounted.map((n) => `「${n}」`).join("")}の効果は計算に入っていません
+            {odds.uncounted.map((n) => `「${n}」`).join("")}の効果は計算外
           </p>
         )}
         {!compact && (
@@ -23022,20 +23068,20 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     onChange: (next: number) => void,
     min: number,
     max: number,
-    small = false,
+    small: boolean | "tiny" = false,
   ) => (
-    <span className="inline-flex shrink-0 items-center gap-1">
-      <span className={`font-black ${small ? "text-[11px]" : "text-sm"}`}>{label}</span>
+    <span className={`inline-flex shrink-0 items-center ${small === "tiny" ? "gap-0.5" : "gap-1"}`}>
+      <span className={`font-black ${small === "tiny" ? "text-[10px]" : small ? "text-[11px]" : "text-sm"}`}>{label}</span>
       <button
         type="button"
         aria-label={`${label}を1減らす`}
         disabled={value <= min}
         onClick={() => onChange(value - 1)}
-        className={`${small ? "h-8 w-8" : "h-9 w-9"} min-h-0 border border-[var(--border)] bg-white font-black disabled:opacity-40`}
+        className={`${small === "tiny" ? "h-11 w-6" : small ? "h-8 w-8" : "h-9 w-9"} min-h-0 border border-[var(--border)] bg-white font-black disabled:opacity-40`}
       >
         −
       </button>
-      <span className={`font-orb min-w-[1.5em] text-center ${small ? "text-sm" : "text-lg"}`} aria-label={`${label} ${value}`}>
+      <span className={`font-orb ${small === "tiny" ? "min-w-[1.3em]" : "min-w-[1.5em]"} text-center ${small ? "text-sm" : "text-lg"}`} aria-label={`${label} ${value}`}>
         {value}
       </span>
       <button
@@ -23043,22 +23089,22 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         aria-label={`${label}を1増やす`}
         disabled={value >= max}
         onClick={() => onChange(value + 1)}
-        className={`${small ? "h-8 w-8" : "h-9 w-9"} min-h-0 border border-[var(--border)] bg-white font-black disabled:opacity-40`}
+        className={`${small === "tiny" ? "h-11 w-6" : small ? "h-8 w-8" : "h-9 w-9"} min-h-0 border border-[var(--border)] bg-white font-black disabled:opacity-40`}
       >
         ＋
       </button>
     </span>
   );
 
-  const editorEnergyControls = (g: SoloGame, small: boolean) => {
+  const editorEnergyControls = (g: SoloGame, small: false | "tiny") => {
     const p = g.players[0];
     const total = p.energy.length;
     const waits = p.energy.filter((e) => e.wait).length;
     const pool = p.energy.length + p.energyDeck.length;
     return (
       <>
-        {editorStepper("エネルギー", total, (n) => apply((x) => editorSetEnergy(x, n, Math.min(waits, n))), 0, pool, small)}
-        {editorStepper("うちウェイト", waits, (n) => apply((x) => editorSetEnergy(x, total, n)), 0, total, small)}
+        {editorStepper(small ? "エネ" : "エネルギー", total, (n) => apply((x) => editorSetEnergy(x, n, Math.min(waits, n))), 0, pool, small)}
+        {editorStepper(small ? "ウェイト" : "うちウェイト", waits, (n) => apply((x) => editorSetEnergy(x, total, n)), 0, total, small)}
       </>
     );
   };
@@ -23095,7 +23141,8 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     return (
       <div
         key={group.card.id}
-        className={`relative shrink-0 [container-type:size] ${tall ? "h-[112px] w-[80px]" : "h-[72px] w-[52px]"}`}
+        className={`relative shrink-0 [container-type:size] ${tall ? "h-[112px] w-[80px]" : "h-[84px] w-[60px] [@media(max-height:660px)]:h-[66px] [@media(max-height:660px)]:w-[47px]"}`}
+        {...(group.uids[0] !== undefined ? dragProps("unplaced", group.uids[0], tall ? "y" : "x") : {})}
       >
         <SoloCardTile
           fill
@@ -23160,7 +23207,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     return (
       <>
         <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-          {hasLive ? "カードをタップ → 置き場所をタップ" : "カードをタップ → 置き場所をタップ（ライブカードも置いてください）"}
+          {hasLive ? "" : "カードを枠へドラッグ"}
         </p>
         <button type="button" className={subButtonClass} onClick={() => setEdAdjustOpen(true)}>
           補正
@@ -23173,7 +23220,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             apply((x) => editorClearAll(x));
           }}
         >
-          全部片付ける
+          片付ける
         </button>
         <button
           type="button"
@@ -23224,9 +23271,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     if (!editorReadyForCheer(g)) return null;
     return (
       <>
-        <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
-          ライブ開始時の効果を処理しました
-        </p>
         <button type="button" className={subButtonClass} onClick={() => apply((x) => editorBackToSetup(x))}>
           盤面の編集に戻る
         </button>
@@ -23285,7 +23329,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       empty: string,
       ariaLabel: string,
     ) => (
-      <div className={`relative h-full min-h-0 min-w-0 ${ring}`} aria-label={ariaLabel}>
+      <div className={`relative h-full min-h-0 min-w-0 ${ring}`} aria-label={ariaLabel} data-drop={spot.kind}>
         <div
           className="grid h-full min-h-0 gap-1.5 lg:gap-3"
           style={{ gridTemplateColumns: `repeat(${Math.max(3, list.length)}, minmax(0, 1fr))` }}
@@ -23293,7 +23337,11 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           {Array.from({ length: Math.max(3, list.length) }, (_, i) => {
             const c = list[i];
             return (
-              <div key={c?.uid ?? `empty-${i}`} className="relative min-h-0 min-w-0 [container-type:size]">
+              <div
+                key={c?.uid ?? `empty-${i}`}
+                className="relative min-h-0 min-w-0 [container-type:size]"
+                {...(c ? dragProps(spot.kind, c.uid) : {})}
+              >
                 {c ? (
                   <SoloCardTile
                     fill
@@ -23321,17 +23369,17 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         {editorDropButton(spot, "absolute right-1 top-1")}
       </div>
     );
-    const liveRow = zoneCards(p.liveZone, { kind: "liveZone" }, "ライブカード", "ライブカード置き場");
+    const liveRow = zoneCards(p.liveZone, { kind: "liveZone" }, "ライブ", "ライブカード置き場");
     const successRow = zoneCards(p.success, { kind: "success" }, "成功ライブ", "成功ライブ置き場");
 
     const stageRow = (
-      <div className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6" aria-label="自分のステージ">
+      <div className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:gap-3" aria-label="自分のステージ">
         {p.stage.map((m, area) => (
-          <div key={area} className="flex min-h-0 min-w-0 flex-col">
-            <div className={`relative min-h-0 min-w-0 flex-1 pb-7 [container-type:size] ${selecting ? "slot-glow" : ""}`}>
+          <div key={area} data-drop={`stage-${area}`} className="flex min-h-0 min-w-0 flex-col">
+            <div className={`relative min-h-0 min-w-0 flex-1 lg:pb-7 [container-type:size] ${selecting ? "slot-glow" : ""}`}>
               {m ? (
                 <>
-                  <span className="absolute inset-0 bottom-7">
+                  <span className="absolute inset-0 lg:bottom-7" {...dragProps("stage", m.uid)}>
                     <span className="absolute inset-0 [container-type:size]">
                       <SoloCardTile
                         fitTurn
@@ -23353,14 +23401,14 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                       />
                     </span>
                   </span>
-                  {editorWaitButton(g, area)}
+                  {editorWaitButton(g, area, !wideScreen)}
                 </>
               ) : selecting ? (
                 <button
                   type="button"
                   aria-label={`選んだカードを${AREA_NAMES[area]}に置く`}
                   onClick={() => editorPlaceSelected({ kind: "stage", area })}
-                  className="lcorner lcorner-pink slot-glow absolute left-1/2 top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--accent)] bg-[var(--accent)]/10 text-xs font-black text-[var(--accent)]"
+                  className="lcorner lcorner-pink slot-glow absolute left-1/2 top-1/2 lg:top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--accent)] bg-[var(--accent)]/10 text-xs font-black text-[var(--accent)]"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
                   ここに置く
@@ -23368,16 +23416,16 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               ) : (
                 <div
                   aria-hidden="true"
-                  className="lcorner absolute left-1/2 top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
+                  className="lcorner absolute left-1/2 top-1/2 lg:top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center whitespace-nowrap border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
-                  メンバーを置く
+                  メンバー
                 </div>
               )}
             </div>
             <span
               aria-hidden="true"
-              className={`font-orb pointer-events-none mt-0.5 text-center text-[11px] tracking-[0.3em] lg:text-sm ${area === 1 ? "text-[var(--accent)]" : "text-[var(--cyan-ink)]"}`}
+              className={`font-orb pointer-events-none mt-0.5 text-center [@media(max-height:660px)]:hidden lg:!block text-[11px] tracking-[0.3em] lg:text-sm ${area === 1 ? "text-[var(--accent)]" : "text-[var(--cyan-ink)]"}`}
             >
               {["LEFT", "CENTER", "RIGHT"][area]}
             </span>
@@ -23387,11 +23435,12 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     );
 
     const handRow = (
-      <div className={`relative flex h-full min-h-0 overflow-hidden [container-type:inline-size] ${ring}`} aria-label={`手札${p.hand.length}枚`}>
+      <div className={`relative flex h-full min-h-0 overflow-hidden [container-type:inline-size] ${ring}`} aria-label={`手札${p.hand.length}枚`} data-drop="hand">
         <div className="flex h-full min-h-0 w-full [--hw:min(86px,calc(100cqw/4))] lg:[--hw:min(calc((100cqw-42px)/7),11rem)]">
           {p.hand.map((c, i) => (
             <div
               key={c.uid}
+              {...dragProps("hand", c.uid)}
               className="relative h-full shrink-0 [container-type:size] hover:z-20"
               style={{
                 width: "var(--hw)",
@@ -23422,12 +23471,13 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     const deckButton = (big: boolean) => (
       <button
         type="button"
+        data-drop="deck"
         aria-label={`山札 残り${p.deck.length}枚（押すと中身を表示）`}
         onClick={() => {
           setEdDeckPick(null);
           setEdDeckOpen(true);
         }}
-        className={big ? "flex min-h-0 flex-col items-center" : "min-h-11 shrink-0 bg-[var(--ink)] px-3 text-sm font-black text-white"}
+        className={big ? "flex min-h-0 flex-col items-center" : "min-h-11 shrink-0 bg-[var(--ink)] px-2 text-[13px] font-black text-white"}
       >
         {big ? (
           <>
@@ -23445,11 +23495,11 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                 <span className="font-orb mt-1 text-[10px] tracking-[0.25em] text-[var(--cyan)]">CARDS</span>
               </span>
             </span>
-            <span className="mt-3 text-sm font-black">山札 残り{p.deck.length}枚</span>
+            <span className="mt-3 text-sm font-black">山札</span>
           </>
         ) : (
           <>
-            山札 残り<span className="font-orb text-base">{p.deck.length}</span>
+            山札 <span className="font-orb text-base">{p.deck.length}</span>
           </>
         )}
       </button>
@@ -23463,12 +23513,13 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     ) => (
       <button
         type="button"
+        data-drop={spot.kind}
         aria-label={selecting ? `選んだカードを${label}に置く` : `${label}${count}枚を見る`}
         onClick={() => (selecting ? editorPlaceSelected(spot) : onOpen())}
         className={
           big
             ? "flex min-h-0 flex-col items-center"
-            : `min-h-11 shrink-0 border px-3 text-sm font-black ${selecting ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]" : "border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan-ink)]"}`
+            : `min-h-11 shrink-0 border px-2 text-[13px] font-black ${selecting ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]" : "border-[var(--cyan)] bg-[var(--cyan)]/10 text-[var(--cyan-ink)]"}`
         }
       >
         {big ? (
@@ -23487,7 +23538,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         ) : (
           <>
             {label} <span className="font-orb text-base">{count}</span>
-            {selecting ? " ＋" : " ›"}
+            {selecting ? " ＋" : ""}
           </>
         )}
       </button>
@@ -23506,9 +23557,9 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           style={{ gridTemplateRows: "minmax(96px, 17%) minmax(0, 1fr) auto minmax(110px, 21%)" }}
         >
           <div className="flex min-h-0 gap-4">
-            <p className="flex w-32 shrink-0 flex-col items-end justify-center text-right leading-tight">
-              <span className="en-label">LIVE ZONE</span>
-              <span className="text-sm font-black">ライブカード置き場</span>
+            <p className="flex w-16 shrink-0 flex-col justify-center leading-tight">
+              <span className="en-label">LIVE</span>
+              <span className="text-sm font-black">ライブ</span>
             </p>
             <div className="min-h-0 min-w-0 flex-1">{liveRow}</div>
             <div className="w-[250px] shrink-0 self-start xl:w-[270px]">{editorProbaPanel(g, false)}</div>
@@ -23561,9 +23612,9 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       <>
         <section
           aria-label="エディターモードの盤面"
-          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+196px)]"
+          className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden px-2 py-1.5"
         >
-          <div className="flex min-h-0 gap-1.5" style={{ flex: "0 0 13%" }}>
+          <div className="flex h-[76px] shrink-0 gap-1.5">
             <section
               aria-label={`成功ライブ置き場 ${p.success.length}枚`}
               className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 border border-[var(--border)] bg-white/80 px-1.5 py-1"
@@ -23575,36 +23626,40 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             </section>
             <div className="flex min-h-0 min-w-0 flex-1 [&>section]:min-w-0 [&>section]:flex-1">{editorProbaPanel(g, true)}</div>
           </div>
-          <p className="flex items-baseline gap-2 leading-none">
-            <span className="en-label">LIVE ZONE</span>
-            <span className="text-xs font-black">ライブカード置き場</span>
-          </p>
-          <div className="min-h-0" style={{ flex: "0 0 12%" }}>{liveRow}</div>
+          <div className="min-h-0" style={{ flex: "0 0 13%" }}>{liveRow}</div>
           <div className="min-h-0 flex-1">{stageRow}</div>
-          <div className="flex shrink-0 items-stretch gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-stretch gap-1">
             {deckButton(false)}
             {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, false)}
-          </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border border-[var(--border)] bg-white px-2 py-1">
-            {editorEnergyControls(g, true)}
+            <div className="flex flex-auto items-center justify-end gap-1.5">{editorEnergyControls(g, "tiny")}</div>
           </div>
           <p className="shrink-0 text-xs font-black">
             手札 <span className="font-orb">{p.hand.length}</span>
           </p>
-          <div className="min-h-0" style={{ flex: "0 0 15%" }}>{handRow}</div>
+          <div className="min-h-0" style={{ flex: p.hand.length === 0 ? "0 0 44px" : "0 0 17%" }}>{handRow}</div>
         </section>
         <div
           aria-label="エディターの操作"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+          data-drop="unplaced"
+          className="z-20 shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         >
-          <p className="text-[11px] font-black leading-tight">
-            未配置（＝山札）<span className="font-orb">{p.deck.length}</span>枚
+          <p className="flex items-baseline gap-2 text-xs font-black leading-tight">
+            <span className="shrink-0">
+              未配置 <span className="font-orb">{p.deck.length}</span>
+            </span>
+            <span className="min-w-0 truncate font-bold text-[var(--dim)]">
+              {selecting
+                ? `「${editorCardOf(g, edSel as number)?.name ?? ""}」の置き場所をタップ`
+                : history.length === 0
+                  ? "上へドラッグで置く（タップでも可）"
+                  : ""}
+            </span>
           </p>
           <div className="mt-1 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:thin]" aria-label="未配置のカード">
             {groups.map((group) => editorUnplacedTile(group, false))}
             {groups.length === 0 && <p className="py-4 text-xs text-[var(--dim)]">未配置のカードはありません</p>}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2 [&>button:last-child]:min-h-12 [&>button:last-child]:flex-1 [&>button:last-child]:text-base [&>p]:order-first [&>p]:basis-full [&>p]:text-xs [&>p]:leading-tight">
+          <div className="mt-1 flex flex-wrap items-center gap-2 [&>button:last-child]:min-h-12 [&>button:last-child]:flex-1 [&>button:last-child]:px-3 [&>button:last-child]:text-base [&>p]:hidden">
             <button
               type="button"
               aria-label={`戻る（${history.length}アクション前まで戻せます）`}
@@ -23625,16 +23680,14 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
   const renderEditorUnplacedPanel = (g: SoloGame) => {
     const groups = editorUnplacedGroups(g);
     return (
-      <section aria-label="未配置のカード" className="flex min-h-0 flex-1 flex-col border-t border-[var(--border)] bg-[var(--surface)]">
+      <section aria-label="未配置のカード" data-drop="unplaced" className="flex min-h-0 flex-1 flex-col border-t border-[var(--border)] bg-[var(--surface)]">
         <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3">
           <span className="en-label">UNPLACED</span>
           <span className="text-sm font-black">
-            未配置（＝山札） <span className="font-orb">{g.players[0].deck.length}</span>枚
+            未配置 <span className="font-orb">{g.players[0].deck.length}</span>枚
           </span>
         </div>
-        <p className="shrink-0 px-4 pt-1 text-[11px] leading-relaxed text-[var(--dim)]">
-          カードを選んで、盤面の置き場所をタップ。置かなかったカードはシャッフルされて山札になります。
-        </p>
+        <p className="shrink-0 px-4 pt-1 text-[11px] text-[var(--dim)]">置かなかったカードは山札になります</p>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
           <div className="flex flex-wrap gap-1.5">{groups.map((group) => editorUnplacedTile(group, true))}</div>
           {groups.length === 0 && <p className="py-4 text-xs text-[var(--dim)]">未配置のカードはありません</p>}
@@ -23686,14 +23739,14 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           <button
             type="button"
             className="min-h-12 w-full bg-[var(--accent)] px-3 font-black text-[var(--on-accent)]"
-            onClick={() => editorPlaceSelected({ kind: "stage", area: swap.area })}
+            onClick={() => editorPlaceCard(swap.uid, { kind: "stage", area: swap.area })}
           >
             入れ替える（「{swapHolder.card.name}」は未配置へ）
           </button>
           <button
             type="button"
             className="min-h-12 w-full border border-[var(--border)] bg-white px-3 font-black"
-            onClick={() => editorPlaceSelected({ kind: "under", area: swap.area })}
+            onClick={() => editorPlaceCard(swap.uid, { kind: "under", area: swap.area })}
           >
             このメンバーの下に置く
           </button>
@@ -23784,7 +23837,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
       const pick = edWaitingPick !== null ? p.waiting.find((c) => c.uid === edWaitingPick) : undefined;
       return sheetFrame(`控え室 ${p.waiting.length}枚`, () => setEdWaitingOpen(false), (
         <>
-          <p className="mt-1 text-xs text-[var(--dim)]">カードを選んで、山札に戻すか盤面へ置き直せます（置き間違えの修正用）。</p>
+          <p className="mt-1 text-xs text-[var(--dim)]">戻す・置き直すカードを選んでください</p>
           <SoloCardPager
             label="控え室のカード"
             items={p.waiting.map((c) => (
@@ -23838,9 +23891,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
         });
       return sheetFrame("ハート・ブレードの手動補正", () => setEdAdjustOpen(false), (
         <>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-            自動で処理できない効果の分などを足し引きします。成功率はすぐに計算し直します。
-          </p>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
             {[1, 2, 3, 4, 5, 6].map((i) => (
               <div key={i} className="flex items-center justify-between gap-1 border border-[var(--border)] bg-white px-2 py-1.5">
@@ -23899,6 +23949,114 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
     return null;
   };
 
+  // カードをつまんで動かす: どこからどこへ動かせるか。
+  // 効果処理がOFFの間は、タップ操作と同じくルール上できる動きだけを許す。
+  const dragAccepts = (source: DragSource, drop: string): boolean => {
+    const g = game;
+    if (!g || source.zone === drop) return false;
+    const p = g.players[0];
+    if (g.editor?.stage === "setup") {
+      const area = drop.startsWith("stage-") ? Number(drop.slice(6)) : null;
+      if (source.zone === "unplaced" && drop === "deck") return false;
+      if (source.zone === "stage" && area !== null) return p.stage[area]?.uid !== source.uid;
+      return true;
+    }
+    if (g.editor || g.actor !== 0) return false;
+    if (g.activeResolution && !resolutionHidden) return false;
+    if (g.phase === "normal" && source.zone === "hand" && drop.startsWith("stage-")) {
+      return p.hand.find((c) => c.uid === source.uid)?.card.kind === "メンバー";
+    }
+    if (g.phase === "liveSet") {
+      if (source.zone === "hand" && drop === "liveZone") return true;
+      if (source.zone === "liveZone" && drop === "hand") return true;
+    }
+    if (g.phase === "judgment" && source.zone === "liveZone" && drop === "success") {
+      const slot = p.liveZone.find((c) => c.uid === source.uid);
+      return g.judgment?.pending[0] === 0 && !!slot && !cannotSuccessCard(slot.card);
+    }
+    if (!effectMode) return false;
+    if (drop.startsWith("stage-")) {
+      return source.zone === "stage" && p.stage[Number(drop.slice(6))]?.uid !== source.uid;
+    }
+    return drop === "hand" || drop === "waiting" || drop === "deck" || (drop === "liveZone" && p.liveZone.length < 3);
+  };
+  const DROP_KEYS = ["stage-0", "stage-1", "stage-2", "liveZone", "hand", "waiting", "success", "deck", "unplaced"];
+  /** つまめるカードにだけ印を付ける（それ以外は普通のタップのまま）。 */
+  const dragProps = (zone: string, uid: number, scroll?: "x" | "y") =>
+    DROP_KEYS.some((key) => dragAccepts({ zone, uid }, key))
+      ? { "data-drag": `${zone}:${uid}`, "data-drag-scroll": scroll }
+      : {};
+  const onBoardPointerDown = useCardDrag({
+    accepts: dragAccepts,
+    onStart: (source) => {
+      setDragging(source);
+      const g = gameRef.current;
+      const card = g?.editor
+        ? editorCardOf(g, source.uid)
+        : g && findInZone(g.players[0], source.zone as SoloZone, source.uid);
+      if (card) setInspectCardId(card.id);
+    },
+    onEnd: (source, drop) => {
+      setDragging(null);
+      const g = gameRef.current;
+      if (!g || drop === null) return;
+      const area = drop.startsWith("stage-") ? Number(drop.slice(6)) : null;
+      if (g.editor) {
+        setEdSel(null);
+        if (area !== null) {
+          const holder = g.players[0].stage[area];
+          if (holder) setEdSwap({ uid: source.uid, area });
+          else editorPlaceCard(source.uid, { kind: "stage", area });
+        } else {
+          editorPlaceCard(source.uid, {
+            kind: drop === "deck" ? "unplaced" : (drop as "hand" | "waiting" | "liveZone" | "success" | "unplaced"),
+          });
+        }
+        return;
+      }
+      if (area !== null) {
+        if (source.zone === "stage") swapStageMember(0, source.uid, area);
+        else playDropRef.current?.(source.uid, area);
+        return;
+      }
+      if (g.phase === "liveSet" && source.zone === "hand" && drop === "liveZone") {
+        apply((x) => setLiveCard(x, 0, source.uid));
+        return;
+      }
+      if (g.phase === "liveSet" && source.zone === "liveZone" && drop === "hand") {
+        apply((x) => unsetLiveCard(x, 0, source.uid));
+        return;
+      }
+      if (drop === "success") {
+        const slot = g.players[0].liveZone.find((c) => c.uid === source.uid);
+        if (slot) setPlaceConfirm({ kind: "place", uid: slot.uid, name: slot.card.name });
+        return;
+      }
+      const zone = source.zone as SoloZone;
+      if (drop === "hand") moveCard(0, zone, source.uid, "hand", "手札に加えた");
+      else if (drop === "waiting") moveCard(0, zone, source.uid, "waiting", "控え室に置いた");
+      else if (drop === "deck") moveCard(0, zone, source.uid, "deckTop", "デッキの一番上に置いた");
+      else if (drop === "liveZone") moveCard(0, zone, source.uid, "liveFaceDown", "ライブ置き場に裏向きで置いた");
+    },
+  });
+
+  // デッキ未選択のまま使えるデッキができたら、先頭を選んでおく。
+  useEffect(() => {
+    if (myDeckId === null && initialLegalDeckId !== null) setMyDeckId(initialLegalDeckId);
+  }, [myDeckId, initialLegalDeckId]);
+  // 盤面のお知らせは、読めるだけの時間を置いて自動で閉じる。
+  useEffect(() => {
+    if (!notice || !game) return;
+    const timer = setTimeout(() => setNotice(""), 6000);
+    return () => clearTimeout(timer);
+  }, [notice, game]);
+  // 「本当に終了」は、押さなければ数秒で元に戻す。
+  useEffect(() => {
+    if (!confirmReset) return;
+    const timer = setTimeout(() => setConfirmReset(false), 5000);
+    return () => clearTimeout(timer);
+  }, [confirmReset]);
+
   if (!game) {
     const deckOptions = state.decks;
     const summaryOf = (id: number | null) =>
@@ -23909,9 +24067,6 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           <span className="en-label mr-3">SOLO PLAY</span>
           一人回し
         </h2>
-        <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-          デッキを回して練習できます。成功ライブ3枚で勝利です。
-        </p>
         {notice && (
           <p className="mt-3 rounded-lg bg-[var(--surface2)] px-3 py-2 text-sm font-bold text-[var(--bad)]" role="alert">
             {notice}
@@ -23923,11 +24078,11 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           </p>
         ) : (
           <div className="lcorner mt-4 space-y-4 border border-[var(--border)] bg-[var(--surface)] p-4">
-            <p className="text-xs leading-relaxed text-[var(--dim)]">
-              構築条件を満たすデッキだけ選択できます。
-              {deckOptions.every((d) => !d.legal) &&
-                " 条件を満たすデッキがありません。"}
-            </p>
+            {deckOptions.every((d) => !d.legal) && (
+              <p className="text-sm font-bold text-[var(--bad)]">
+                完成したデッキ（メンバー48・ライブ12・エネルギー12）がありません。
+              </p>
+            )}
             {(
               [["自分のデッキ", myDeckId, setMyDeckId]] as Array<
                 [string, number | null, (id: number | null) => void]
@@ -23952,7 +24107,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                     {deckOptions.map((d) => (
                       <option key={d.id} value={d.id} disabled={!d.legal}>
                         {d.name}（メンバー{d.memberCount} / ライブ{d.liveCount} / エネルギー{d.energyCount}）
-                        {d.legal ? "" : "（構築条件未達・選択不可）"}
+                        {d.legal ? "" : "（未完成）"}
                       </option>
                     ))}
                   </select>
@@ -23977,7 +24132,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
                   エディターモード
                 </span>
                 <span className="mt-0.5 block text-xs leading-relaxed text-[var(--dim)]">
-                  盤面を自由に作って、ライブの成功率を確かめます（通常の一人回しにはつながりません）。
+                  盤面を自由に作って、ライブの成功率を確かめる
                 </span>
               </span>
             </label>
@@ -24096,6 +24251,17 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
               { label: "最初から作り直す（全部未配置）", run: () => void startGame(game.config.myDeckId, true) },
             ]
           : [{ label: "最初からやり直す", run: () => void startGame(game.config.myDeckId) }]),
+        ...(game.editor || game.phase === "mulligan" || game.phase === "finished"
+          ? []
+          : [
+              {
+                label: effectMode ? "自由移動を終わる" : "カードを自由に動かす（ルール無視）",
+                run: () => {
+                  setEffectMode(!effectMode);
+                  setNotice(effectMode ? "" : "自由移動ON：手札・ステージ・ライブのカードを好きな場所へドラッグできます");
+                },
+              },
+            ]),
         { label: "デッキを変える", run: () => setConfirmReset(true) },
       ],
     },
@@ -24176,7 +24342,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
   const probaPanel = (compact: boolean) => game.editor ? editorProbaPanel(game, compact) : compact ? (
     <section
       aria-label="ライブ成功確率"
-      className="flex min-h-0 flex-col justify-center gap-1 overflow-hidden border-2 border-dashed border-[var(--cyan)] bg-white/80 px-1.5 py-1"
+      className="flex min-h-0 flex-col justify-center gap-0.5 overflow-hidden border border-[var(--cyan)] bg-white/80 px-1.5 py-1"
     >
       <p className="flex min-h-5 min-w-0 items-center gap-1.5 leading-none">
         <span className="shrink-0 text-[11px] font-black">ライブ成功確率</span>
@@ -24220,7 +24386,10 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
   );
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col text-[var(--text)]">
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-col text-[var(--text)]"
+      onPointerDown={onBoardPointerDown}
+    >
       <h2 className="sr-only">一人回し</h2>
       <p className="sr-only" role="status">{statusText}</p>
       {/* 上のバー: ターン・フェイズ／ライブ成功の数／メニュー・終了（PCは横幅いっぱい）。 */}
@@ -24298,7 +24467,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
             className="min-h-11 shrink-0 border border-[var(--border)] bg-white px-2.5 text-xs font-black"
             onClick={() => setShowAssist(true)}
           >
-            補助
+            自由移動中
           </button>
         )}
         {!wideScreen && (
@@ -24491,7 +24660,7 @@ className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-2 lg:gap-6"
           スマホでは表示されず、従来どおりシート／モーダルで確認する。 */}
       <aside
         aria-label="カード情報と対戦ログ"
-        className="hidden h-full min-h-0 w-[400px] shrink-0 flex-col border-l border-[var(--border)] lg:flex xl:w-[440px]"
+        className="hidden h-full min-h-0 w-[340px] shrink-0 flex-col border-l border-[var(--border)] lg:flex xl:w-[400px]"
       >
         <section
           aria-label="カード情報"
@@ -24655,9 +24824,11 @@ export function App() {
   // 起動・再読み込み時は常にカードリストから始める（編集中デッキなし）。
   // 同一セッション内のタブ移動では編集中デッキも検索条件も維持する。
   const [tab, setTab] = useState<Tab>("catalog");
+  const [notice, setNotice] = useState("");
   const tabScrollRef = useRef<Partial<Record<Tab, number>>>({});
   const switchTab = useCallback(
     (next: Tab) => {
+      setNotice("");
       const scroller = getPageScroller();
       if (scroller) tabScrollRef.current[tab] = scroller.scrollTop;
       setTab(next);
@@ -24704,7 +24875,6 @@ export function App() {
   const [deckPopupOpen, setDeckPopupOpen] = useState(false);
   const [viewDeckId, setViewDeckId] = useState<number | null>(null);
   const [detail, setDetail] = useState<{ id: number; canEdit: boolean; siblings?: number[]; popup?: boolean } | null>(null);
-  const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [soloGameActive, setSoloGameActive] = useState<boolean>(() => {
@@ -25253,7 +25423,7 @@ export function App() {
           typeof message === "function"
             ? message(deck)
             : (message ??
-              `「${deck.name}」を編集中にしました。枚数と構築メモは自動保存されます。`),
+              `「${deck.name}」を編集中にしました。`),
         );
       } catch (e) {
         showToast(
@@ -25388,7 +25558,7 @@ export function App() {
             state={data}
             deckCounts={deckCounts}
             deckName={editingDeck?.name ?? null}
-            deckSummary={`メンバー${editingStats.memberCount}/48・ライブ${editingStats.liveCount}/12・エネルギー${editingStats.energyCount}/12・${editingStats.points}pt`}
+            deckSummary={`メンバー${editingStats.memberCount}/48・ライブ${editingStats.liveCount}/12・エネ${editingStats.energyCount}/12・${editingStats.points}pt`}
             onCount={(card, next) => {
               setDeckCount(card, next);
             }}
@@ -25593,8 +25763,16 @@ export function App() {
         </header>
 
         {notice && (
-          <p className="notice-bar mt-3 px-3 py-2 text-sm font-bold" role="status">
-            {notice}
+          <p className="notice-bar mt-3 flex items-center gap-2 py-1 pl-3 pr-1 text-sm font-bold" role="status">
+            <span className="min-w-0 flex-1 py-1">{notice}</span>
+            <button
+              type="button"
+              aria-label="お知らせを閉じる"
+              className="h-9 w-9 shrink-0 text-[var(--dim)]"
+              onClick={() => setNotice("")}
+            >
+              ✕
+            </button>
           </p>
         )}
 
@@ -25624,7 +25802,7 @@ export function App() {
 
         {tabContent}
 
-        <footer className="mt-10 border-t border-[var(--border)] pt-4 text-xs leading-relaxed text-[var(--dim)]">
+        <footer className="mt-8 border-t border-[var(--border)] pt-3 text-[11px] leading-relaxed text-[var(--dim)]">
           カード情報・画像は公式カードリストから取得。©プロジェクトラブライブ！ ©Bushiroad
         </footer>
       </main>
