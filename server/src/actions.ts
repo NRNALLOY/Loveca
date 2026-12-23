@@ -1528,7 +1528,7 @@ function stripDeckLogHtml(messages: unknown): string[] {
 // API paths. The relay sets Referer/User-Agent itself (browsers can't).
 // Set this to the relay's URL (no trailing slash), e.g.
 // "https://loveca-decklog.example.workers.dev".
-export const DECKLOG_RELAY = "https://loveca-decklog.ryo627longmp.workers.dev";
+export const DECKLOG_RELAY = "https://loveca-decklog.loveca-tool.workers.dev";
 
 async function deckLogPost(
   path: string,
