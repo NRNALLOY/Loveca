@@ -17844,17 +17844,16 @@ const SOLO_STORAGE_KEY = "loveca-solo-game-v1";
 const SOLO_HISTORY_KEY = "loveca-solo-history-v1";
 
 /**
- * そのデッキで始められるか。一人回しは構築条件をすべて満たすもの、
- * エディターモードはメンバー48・ライブ12がそろっていればよい（エネルギー枚数やポイントは問わない）。
+ * そのデッキで始められるか。一人回し・エディターモードとも、
+ * メンバー48・ライブ12がそろっていればよい（エネルギー枚数やポイントは問わない）。
  */
 function soloDeckUsable(
-  deck: { legal: boolean; memberCount: number; liveCount: number },
-  editor: boolean,
+  deck: { memberCount: number; liveCount: number },
 ): boolean {
-  return editor ? deck.memberCount === 48 && deck.liveCount === 12 : deck.legal;
+  return deck.memberCount === 48 && deck.liveCount === 12;
 }
 
-/** エネルギーが1枚も入っていないデッキをエディターで使うときの代わりのエネルギー。 */
+/** エネルギーが1枚も入っていないデッキを使うときの代わりのエネルギー。 */
 const SUBSTITUTE_ENERGY: Card = {
   id: -1,
   cardNumber: "ENERGY",
@@ -17884,7 +17883,6 @@ const SUBSTITUTE_ENERGY: Card = {
 function buildPlayer(
   deckName: string,
   entries: DeckData["entries"],
-  editor = false,
 ): { player: SoloPlayer; bladeHeartMissing: boolean; energyPadded: number } {
   const main: PlayCard[] = [];
   const energy: PlayCard[] = [];
@@ -17902,12 +17900,9 @@ function buildPlayer(
   if (main.length < 6) {
     throw new Error(`「${deckName}」のメインデッキが${main.length}枚しかありません（初手6枚に足りません）`);
   }
-  if (energy.length === 0 && editor) {
-    energy.push({ uid: nextUid(), card: SUBSTITUTE_ENERGY });
-  }
-  if (energy.length === 0) {
-    throw new Error(`「${deckName}」にエネルギーカードが入っていません。カードリストでエネルギーを入れてください`);
-  }
+  if (energy.length === 0) energy.push({ uid: nextUid(), card: SUBSTITUTE_ENERGY });
+  // エネルギーデッキは12枚。多ければ12枚に減らし、足りなければ下で補う。
+  if (energy.length > 12) energy.length = 12;
   // エネルギーデッキの種類は不問。盤面では枚数と状態だけを扱い、
   // カード自体は確認しなくてよいので、代表1種にそろえる。
   const firstEnergy = energy[0] as PlayCard;
@@ -18595,11 +18590,11 @@ function SoloPlay({
   }, []);
   const [notice, setNotice] = useState("");
   const [starting, setStarting] = useState(false);
-  // 構築条件を満たしていないデッキは選択できない。
-  const initialLegalDeckId =
-    (state.decks.find((d) => d.id === deckId && d.legal) ??
-      state.decks.find((d) => d.legal))?.id ?? null;
-  const [myDeckId, setMyDeckId] = useState<number | null>(initialLegalDeckId);
+  // メンバー48・ライブ12がそろっていないデッキは選択できない。
+  const initialDeckId =
+    (state.decks.find((d) => d.id === deckId && soloDeckUsable(d)) ??
+      state.decks.find((d) => soloDeckUsable(d)))?.id ?? null;
+  const [myDeckId, setMyDeckId] = useState<number | null>(initialDeckId);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [sheet, setSheet] = useState<SoloSelection | null>(null);
   const [listZone, setListZone] = useState<{
@@ -19070,11 +19065,9 @@ function SoloPlay({
 
   const startGame = useCallback(async (myId: number, editor = false) => {
     const deck = state.decks.find((d) => d.id === myId);
-    if (!deck || !soloDeckUsable(deck, editor)) {
+    if (!deck || !soloDeckUsable(deck)) {
       setNotice(
-        editor
-          ? "メンバー48枚・ライブ12枚がそろっていないデッキは使えません。"
-          : "構築条件を満たしていないデッキは選択できません。",
+        "メンバー48枚・ライブ12枚がそろっていないデッキは使えません。",
       );
       return;
     }
@@ -19091,7 +19084,7 @@ function SoloPlay({
         mine.entries.filter((e) => e.card.kind === "ライブ").map((e) => e.card.id),
         "large",
       );
-      const a = buildPlayer(mine.deck.name, mine.entries, editor);
+      const a = buildPlayer(mine.deck.name, mine.entries);
       if (editor) {
         // エディターモード: メインデッキは全部「未配置」（＝山札）から始める。
         const eg = buildEditorGame(myId, a);
@@ -24112,10 +24105,11 @@ function SoloPlay({
 
   // デッキ未選択のまま使えるデッキができたら、先頭を選んでおく。
   useEffect(() => {
-    if (myDeckId !== null) return;
-    const first = state.decks.find((d) => soloDeckUsable(d, editorChecked))?.id ?? null;
-    if (first !== null) setMyDeckId(first);
-  }, [myDeckId, state.decks, editorChecked]);
+    // 選んでいたデッキが一覧から外れたとき（削除・枚数変更）は選び直す。
+    const usable = state.decks.filter((d) => soloDeckUsable(d));
+    if (usable.some((d) => d.id === myDeckId)) return;
+    setMyDeckId(usable[0]?.id ?? null);
+  }, [myDeckId, state.decks]);
   // 盤面のお知らせは、読めるだけの時間を置いて自動で閉じる。
   useEffect(() => {
     if (!notice || !game) return;
@@ -24130,9 +24124,8 @@ function SoloPlay({
   }, [confirmReset]);
 
   if (!game) {
-    const deckOptions = state.decks;
-    const summaryOf = (id: number | null) =>
-      deckOptions.find((d) => d.id === id) ?? null;
+    // 始められないデッキ（メンバー48・ライブ12がそろっていない）は一覧に出さない。
+    const deckOptions = state.decks.filter((d) => soloDeckUsable(d));
     return (
       <div className="min-w-0">
         <h2 className="text-xl font-black">
@@ -24146,23 +24139,17 @@ function SoloPlay({
         )}
         {deckOptions.length === 0 ? (
           <p className="mt-6 rounded-[var(--radius)] border border-dashed border-[var(--border)] p-6 text-center text-sm text-[var(--dim)]">
-            マイデッキがまだありません。
+            {state.decks.length === 0
+              ? "マイデッキがまだありません。"
+              : "メンバー48枚・ライブ12枚がそろったデッキがありません。"}
           </p>
         ) : (
           <div className="lcorner mt-4 space-y-4 border border-[var(--border)] bg-[var(--surface)] p-4">
-            {deckOptions.every((d) => !soloDeckUsable(d, editorChecked)) && (
-              <p className="text-sm font-bold text-[var(--bad)]">
-                {editorChecked
-                  ? "メンバー48枚・ライブ12枚がそろったデッキがありません。"
-                  : "完成したデッキ（メンバー48・ライブ12・エネルギー12）がありません。"}
-              </p>
-            )}
             {(
               [["自分のデッキ", myDeckId, setMyDeckId]] as Array<
                 [string, number | null, (id: number | null) => void]
               >
             ).map(([label, value, setter]) => {
-              const summary = summaryOf(value);
               return (
                 <label key={label} className="block min-w-0">
                   <span className="text-sm font-black">
@@ -24179,21 +24166,11 @@ function SoloPlay({
                       デッキを選んでください
                     </option>
                     {deckOptions.map((d) => (
-                      <option key={d.id} value={d.id} disabled={!soloDeckUsable(d, true)}>
+                      <option key={d.id} value={d.id}>
                         {d.name}（メンバー{d.memberCount} / ライブ{d.liveCount} / エネルギー{d.energyCount}）
-                        {!soloDeckUsable(d, true) ? "（未完成）" : d.legal ? "" : "（エディターのみ）"}
                       </option>
                     ))}
                   </select>
-                  {summary && !soloDeckUsable(summary, editorChecked) && (
-                    <span className="mt-1 block text-xs font-bold text-[var(--bad)]">
-                      {editorChecked
-                        ? "メンバー48枚・ライブ12枚がそろっていないため使えません。"
-                        : soloDeckUsable(summary, true)
-                          ? "このデッキはエディターモードで使えます。下の「エディターモード」にチェックを入れてください。"
-                          : "このデッキは構築条件を満たしていないため選択できません。"}
-                    </span>
-                  )}
                 </label>
               );
             })}
@@ -24219,7 +24196,7 @@ function SoloPlay({
               disabled={
                 starting ||
                 myDeckId === null ||
-                !deckOptions.some((d) => d.id === myDeckId && soloDeckUsable(d, editorChecked))
+                !deckOptions.some((d) => d.id === myDeckId)
               }
               onClick={() => {
                 if (myDeckId !== null) void startGame(myDeckId, editorChecked);
