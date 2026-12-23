@@ -3019,12 +3019,10 @@ function MyDecks({
     state.decks.length === 0 ? "new" : null,
   );
   const [newName, setNewName] = useState("");
-  const [newGroup, setNewGroup] = useState("");
   const [importText, setImportText] = useState("");
   const [importName, setImportName] = useState("");
   const [importResult, setImportResult] = useState("");
   const [codeInput, setCodeInput] = useState("");
-  const [codeImportName, setCodeImportName] = useState("");
   const [codeImportResult, setCodeImportResult] = useState("");
   const [notice, setNotice] = useState("");
   const [renamingId, setRenamingId] = useState<number | null>(null);
@@ -3037,10 +3035,9 @@ function MyDecks({
 
   const createDeck = useMutation({
     mutationFn: () =>
-      api.createDeck({ name: newName.trim(), groupName: newGroup }),
+      api.createDeck({ name: newName.trim() }),
     onSuccess: async (result) => {
       setNewName("");
-      setNewGroup("");
       await invalidate();
       onCreatedDeck(result.id);
     },
@@ -3142,12 +3139,11 @@ function MyDecks({
 
   const importDeckCode = useMutation({
     mutationFn: () =>
-      api.importDeckCode({ code: codeInput.trim(), name: codeImportName.trim() }),
+      api.importDeckCode({ code: codeInput.trim() }),
     onSuccess: async (result) => {
       const message = `デッキコード「${result.deckCode}」を取り込みました（メンバー${result.memberCount}・ライブ${result.liveCount}・エネルギー${result.energyCount}枚${result.regulation ? `／構築：${result.regulation}` : ""}）${result.unmatched.length ? `。カードリストに見つからなかったカード: ${result.unmatched.join(" / ")}` : ""}`;
       setCodeImportResult(message);
       setCodeInput("");
-      setCodeImportName("");
       await invalidate();
       onImportedDeck(result.id, message);
     },
@@ -3226,19 +3222,6 @@ function MyDecks({
                   onChange={(e) => setNewName(e.target.value)}
                   className={`${inputClass} w-full min-w-0 sm:w-auto sm:flex-1`}
                 />
-                <select
-                  aria-label="新しいデッキのグループ"
-                  value={newGroup}
-                  onChange={(e) => setNewGroup(e.target.value)}
-                  className={selectClass}
-                >
-                  <option value="">グループ指定なし</option>
-                  {GROUPS.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
                 <button
                   type="submit"
                   disabled={actionsDisabled || createDeck.isPending}
@@ -3263,14 +3246,6 @@ function MyDecks({
                   value={codeInput}
                   onChange={(e) => setCodeInput(e.target.value)}
                   className={`${inputClass} min-w-0 flex-1 basis-64`}
-                />
-                <input
-                  {...FIELDS.importDeckCode.name}
-                  aria-label="取り込むデッキの名前（デッキコード）"
-                  placeholder="デッキ名（省略可）"
-                  value={codeImportName}
-                  onChange={(e) => setCodeImportName(e.target.value)}
-                  className={`${inputClass} min-w-0 flex-1 basis-40`}
                 />
                 <button
                   type="button"
