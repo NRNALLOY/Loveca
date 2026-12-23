@@ -61,6 +61,10 @@ export const decks = sqliteTable("decks", {
   deckCode: text("deck_code").notNull().default(""),
   /** When deckCode was imported/issued; edits after this diverge from the code's snapshot. */
   deckCodeIssuedAt: integer("deck_code_issued_at", { mode: "timestamp_ms" }),
+  /** 端末をまたいで同じデッキを見分ける番号（共通のデッキ置き場用）。"" = まだ付いていない。 */
+  syncId: text("sync_id").notNull().default(""),
+  /** 前回そろえたときの内容の印 "端末側|置き場側"。 */
+  syncBase: text("sync_base").notNull().default(""),
   /** Manually chosen key card (cards.id); null = automatic selection. */
   keyCardId: integer("key_card_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })

@@ -51,6 +51,8 @@ function makeDb(sqlDb: Database): LocalDb<typeof schema> {
 
 export interface LocalRuntime {
   call(name: string, args: unknown): Promise<unknown>;
+  /** ほかの保存と入れ違わないよう、ひとまとまりの読み書きを続けて行う。 */
+  exclusive<T>(work: (run: (name: string, args: unknown) => Promise<unknown>) => Promise<T>): Promise<T>;
   /** テスト用: 同じ接続でデータベースへ直接アクセスする。 */
   db: LocalDb<typeof schema>;
 }
@@ -62,6 +64,13 @@ export function createLocalRuntime(opts: {
   invalidate: () => void;
 }): LocalRuntime {
   const sqlDb = new opts.SQL.Database(opts.catalogBytes);
+  // 前の版で作られたカードデータには、端末間でそろえるための欄がないので足す。
+  const columns = (sqlDb.exec("PRAGMA table_info(decks)")[0]?.values ?? []).map((row) => row[1]);
+  for (const name of ["sync_id", "sync_base"]) {
+    if (columns.length > 0 && !columns.includes(name)) {
+      sqlDb.run(`ALTER TABLE decks ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+    }
+  }
   const db = makeDb(sqlDb);
   const refresh = new Map<string, RefreshStatus>();
   const ctx: Ctx = {
@@ -84,6 +93,11 @@ export function createLocalRuntime(opts: {
 
   return {
     db,
+    exclusive(work) {
+      const next = serial.then(() => work(run));
+      serial = next.catch(() => undefined);
+      return next;
+    },
     call(name, args) {
       if (!SERIAL_ACTIONS.has(name)) return run(name, args);
       const next = serial.then(() => run(name, args));

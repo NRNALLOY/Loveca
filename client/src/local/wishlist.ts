@@ -113,6 +113,25 @@ function commit(items: WishItem[]) {
     // 保存できなくても、開いている間は使える。
   }
   for (const l of listeners) l();
+  for (const l of editListeners) l();
+}
+
+/** 欲しいものリストが変わったときに呼ばれる（共通の置き場へ送るため）。 */
+const editListeners = new Set<() => void>();
+export function onWishEdited(cb: () => void): () => void {
+  editListeners.add(cb);
+  return () => editListeners.delete(cb);
+}
+/** 保存されたリストが端末に残っているか（消えていたら「全部消した」とは扱わない）。 */
+export function hasStoredWish(): boolean {
+  try {
+    return localStorage.getItem(WISHLIST_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+export function replaceWishItems(items: WishItem[]) {
+  commit(sanitizeItems(items));
 }
 
 if (typeof window !== "undefined") {

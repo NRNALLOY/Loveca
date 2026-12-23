@@ -52,6 +52,16 @@ export function runtime(): Promise<LocalRuntime> {
   return booting;
 }
 
+type ActionListener = (name: string, result: unknown) => void;
+const actionListeners = new Set<ActionListener>();
+/** 操作が終わるたびに呼ばれる（共通の置き場へ送るため）。 */
+export function onAction(cb: ActionListener): () => void {
+  actionListeners.add(cb);
+  return () => actionListeners.delete(cb);
+}
+
 export async function callAction(name: string, args: unknown): Promise<unknown> {
-  return (await runtime()).call(name, args);
+  const result = await (await runtime()).call(name, args);
+  for (const l of actionListeners) l(name, result);
+  return result;
 }

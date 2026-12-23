@@ -312,3 +312,11 @@
 - Relay URL: `https://loveca-decklog.ryo627longmp.workers.dev` (`DECKLOG_RELAY` in `server/src/actions.ts`).
 - The relay only forwards allowed origins (nrnalloy.github.io, localhost:4173) and whitelisted paths. Step 1: `POST /system/app/api/view/{CODE}` only. Step 2 (done 2026-12-21): `create/`, `check/11`, `publish/11` added to `ROUTES` (Referer `/create?c=11`); the relay must be re-pasted in Cloudflare after any change to `relay/decklog-relay.js`.
 - The app sends the body as `text/plain` to avoid a CORS preflight; the relay forwards it as JSON and sets Referer/User-Agent itself.
+
+## Shared deck storage (端末をつなぐ)
+
+- Relay `/sync/v1/{id}` (same Worker as the Deck Log relay, D1 binding name `DB`): GET / PUT (If-Match version) / DELETE. Without the binding it answers 503 and the Deck Log routes keep working.
+- The passphrase never leaves the device; id, token and AES-GCM key are derived with HKDF (`client/src/local/syncCrypto.ts`). The stored data is end-to-end encrypted.
+- `syncMerge.ts` is a pure three-way merge; each deck row carries `sync_id` / `sync_base` and both travel inside the deck backup, because the in-browser DB is rebuilt on every page load.
+- `syncEngine.ts` does the network/apply loop; `sync.ts` wires it to the browser. Start it only after the startup deck restore.
+- Tests: `tests/deck-sync.test.ts` runs two simulated devices against the real relay code.

@@ -1355,11 +1355,15 @@ cardNumber: z.string().max(40),
 count: z.number().int().min(1).max(60),
 }),
 ).max(200),
+syncId: z.string().max(40).default(""),
+syncBase: z.string().max(80).default(""),
 }),
 ).max(200),
 });
 
 type DeckBackup = z.infer<typeof deckBackupSchema>;
+
+const syncDeckSchema = deckBackupSchema.shape.decks.element.omit({ syncId: true, syncBase: true });
 
 /** Identity of a deck's contents, for telling "already saved" from "lost". */
 function deckFingerprint(
@@ -1415,6 +1419,8 @@ updatedAt: deck.updatedAt.toISOString(),
 entries: (entriesByDeck.get(deck.id) ?? []).map(
 ({ cardNumber, count }) => ({ cardNumber, count }),
 ),
+syncId: deck.syncId,
+syncBase: deck.syncBase,
 })),
 };
 }
@@ -2176,16 +2182,144 @@ return { id: inserted.id};
 deleteDeck: defineAction({
 description: "Deletes a deck and its card entries.",
 request: z.object({ id: z.number().int()}),
-response: z.object({ ok: z.boolean()}),
+response: z.object({ ok: z.boolean(), syncId: z.string(), syncBase: z.string()}),
 async handler(ctx, args) {
 const db = ctx.db<typeof schema>();
+const [target] = await db
+.select()
+.from(schema.decks)
+.where(eq(schema.decks.id, args.id));
 await db.batch([
 db.delete(schema.deckCards).where(eq(schema.deckCards.deckId, args.id)),
 db.delete(schema.decks).where(eq(schema.decks.id, args.id)),
 ]);
 await writeDeckBackup(ctx);
 ctx.invalidateQueries();
-return { ok: true};
+return { ok: true, syncId: target?.syncId ?? "", syncBase: target?.syncBase ?? ""};
+},
+}),
+
+exportSyncDecks: defineAction({
+description: "共通のデッキ置き場とそろえるため、保存デッキを番号つきで返す。",
+request: z.object({}),
+response: z.object({
+decks: z.array(syncDeckSchema.extend({ id: z.number(), syncId: z.string(), syncBase: z.string() })),
+}),
+async handler(ctx) {
+const ids = await ctx
+.db<typeof schema>()
+.select({ id: schema.decks.id })
+.from(schema.decks)
+.orderBy(asc(schema.decks.id));
+const { decks } = await snapshotDecks(ctx);
+return { decks: decks.map((deck, i) => ({ ...deck, id: ids[i]?.id ?? 0 })) };
+},
+}),
+
+applySyncDecks: defineAction({
+description: "共通のデッキ置き場から届いた変更を、保存デッキに反映する。",
+request: z.object({
+assign: z.array(z.object({ id: z.number().int(), syncId: z.string().min(1).max(40) })),
+upserts: z.array(z.object({ syncId: z.string().min(1).max(40), data: syncDeckSchema })),
+deletes: z.array(z.string()),
+}),
+response: z.object({ changedIds: z.array(z.number()), deletedIds: z.array(z.number()) }),
+async handler(ctx, args) {
+const db = ctx.db<typeof schema>();
+for (const { id, syncId } of args.assign) {
+await db.update(schema.decks).set({ syncId }).where(eq(schema.decks.id, id));
+}
+const changedIds: number[] = [];
+const byNumber =
+args.upserts.length > 0
+? new Map((await loadCards(ctx)).map((c) => [normalizeNumber(c.cardNumber), c]))
+: new Map<string, Awaited<ReturnType<typeof loadCards>>[number]>();
+const dateOf = (text: string | null) => {
+const date = text ? new Date(text) : new Date();
+return Number.isNaN(date.getTime()) ? new Date() : date;
+};
+for (const { syncId, data } of args.upserts) {
+const picks = new Map<number, number>();
+for (const entry of data.entries) {
+const card = byNumber.get(normalizeNumber(entry.cardNumber));
+if (card) picks.set(card.id, Math.min(60, (picks.get(card.id) ?? 0) + entry.count));
+}
+const keyCard = data.keyCardNumber ? byNumber.get(normalizeNumber(data.keyCardNumber)) : undefined;
+const values = {
+name: data.name,
+groupName: data.groupName,
+note: data.note,
+keyCardId: keyCard && picks.has(keyCard.id) ? keyCard.id : null,
+deckCode: data.deckCode,
+deckCodeIssuedAt: data.deckCodeIssuedAt ? new Date(data.deckCodeIssuedAt) : null,
+createdAt: dateOf(data.createdAt),
+updatedAt: dateOf(data.updatedAt),
+syncId,
+};
+const [existing] = await db
+.select({ id: schema.decks.id })
+.from(schema.decks)
+.where(eq(schema.decks.syncId, syncId));
+let deckId = existing?.id;
+if (deckId === undefined) {
+const [inserted] = await db.insert(schema.decks).values(values).returning();
+if (!inserted) throw new Error("デッキを保存できませんでした");
+deckId = inserted.id;
+} else {
+await db.update(schema.decks).set(values).where(eq(schema.decks.id, deckId));
+await db.delete(schema.deckCards).where(eq(schema.deckCards.deckId, deckId));
+}
+if (picks.size > 0) {
+const id = deckId;
+await db
+.insert(schema.deckCards)
+.values([...picks.entries()].map(([cardId, count]) => ({ deckId: id, cardId, count })));
+}
+changedIds.push(deckId);
+}
+const deletedIds: number[] = [];
+for (const syncId of args.deletes) {
+const [existing] = await db
+.select({ id: schema.decks.id })
+.from(schema.decks)
+.where(eq(schema.decks.syncId, syncId));
+if (!existing) continue;
+await db.batch([
+db.delete(schema.deckCards).where(eq(schema.deckCards.deckId, existing.id)),
+db.delete(schema.decks).where(eq(schema.decks.id, existing.id)),
+]);
+deletedIds.push(existing.id);
+}
+return { changedIds, deletedIds };
+},
+}),
+
+setSyncBases: defineAction({
+description: "前回そろえたときの内容の印を、デッキと一緒に保存する。",
+request: z.object({
+bases: z.array(z.object({ syncId: z.string().min(1), base: z.string().max(80) })),
+refresh: z.boolean().default(false),
+}),
+response: z.object({ ok: z.boolean() }),
+async handler(ctx, args) {
+const db = ctx.db<typeof schema>();
+for (const { syncId, base } of args.bases) {
+await db.update(schema.decks).set({ syncBase: base }).where(eq(schema.decks.syncId, syncId));
+}
+await writeDeckBackup(ctx);
+if (args.refresh) ctx.invalidateQueries();
+return { ok: true };
+},
+}),
+
+clearSyncMarks: defineAction({
+description: "共通のデッキ置き場から外したとき、番号と印を消す（デッキは残す）。",
+request: z.object({}),
+response: z.object({ ok: z.boolean() }),
+async handler(ctx) {
+await ctx.db<typeof schema>().update(schema.decks).set({ syncId: "", syncBase: "" });
+await writeDeckBackup(ctx);
+return { ok: true };
 },
 }),
 
@@ -2240,7 +2374,12 @@ return { restored: 0, restoredNames: [], skippedStale: false};
 const all = await loadCards(ctx);
 const byNumber = new Map(all.map((c) => [normalizeNumber(c.cardNumber), c]));
 const restoredNames: string[] = [];
+// 同じ番号のデッキがすでにあるときは、別のデッキとして戻す。
+const usedSyncIds = new Set(current.decks.map((d) => d.syncId).filter(Boolean));
 for (const deck of missing) {
+// 手で読み込んだファイルのデッキは、消した印に負けないよう新しいデッキとして扱う。
+const keepSync = !args.force && deck.syncId !== "" && !usedSyncIds.has(deck.syncId);
+if (keepSync) usedSyncIds.add(deck.syncId);
 const picks = new Map<number, number>();
 for (const entry of deck.entries) {
 const card = byNumber.get(normalizeNumber(entry.cardNumber));
@@ -2258,6 +2397,12 @@ const [inserted] = await db
 name: deck.name,
 groupName: deck.groupName,
 note: deck.note,
+syncId: keepSync ? deck.syncId : "",
+// カードが見つからず欠けたときは、置き場の内容を上書きしないよう印を外す。
+syncBase:
+keepSync && deck.entries.every((e) => byNumber.has(normalizeNumber(e.cardNumber)))
+? deck.syncBase
+: "",
 keyCardId: keyCard && picks.has(keyCard.id) ? keyCard.id : null,
 deckCode: deck.deckCode,
 deckCodeIssuedAt: deck.deckCodeIssuedAt

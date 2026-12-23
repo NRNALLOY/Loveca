@@ -35,6 +35,9 @@ import {
   useWishItems,
   type WishItem,
 } from "./local/wishlist";
+import { setSyncHooks, startSync, syncEngine } from "./local/sync";
+import { parsePassphrase } from "./local/syncCrypto";
+import { SyncPanel, SyncStatusLine } from "./SyncPanel";
 import { api, type ApiResponse } from "./api";
 import { LogFullView, LogMobileScreen, LogPanel, type ZonesNow } from "./SoloLog";
 import {
@@ -2969,6 +2972,7 @@ function MyDecks({
   onImportedDeck,
   onDeckDeleted,
   onGoCatalog,
+  onOpenSync,
 }: {
   state: State;
   editingDeckId: number | null;
@@ -2983,6 +2987,7 @@ function MyDecks({
   onImportedDeck: (id: number, message: string) => void;
   onDeckDeleted: (id: number) => void;
   onGoCatalog: () => void;
+  onOpenSync: () => void;
 }) {
   const [createTab, setCreateTab] = useState<"new" | "import" | null>(
     // デッキがあるときは一覧を先に見せ、作る欄はボタンで開く。
@@ -3143,6 +3148,7 @@ function MyDecks({
               : "デッキを作ると自動バックアップされます"}
           </span>
         </div>
+        <SyncStatusLine onOpen={onOpenSync} />
 
         <div className="mt-3">
           <div
@@ -25272,19 +25278,22 @@ export function App() {
     applyEditingDeck(null);
     setDeckPopupOpen(false);
     setNotice(
-      "編集中のデッキが見つかりませんでした。マイデッキ上部の「新規でデッキを作る」か「デッキコードを取り込む」から始めてください。",
+      "編集中のデッキがなくなりました（別の端末で消した可能性があります）。",
     );
   }, [applyEditingDeck, data, editingDeck, migrationState]);
 
   // デッキの自動バックアップ確認: アプリの手直しで保存デッキが消えても、
   // 別保存先のバックアップ（とこの端末に控えた写し）から自動で復元する。
   const backupCheckedRef = useRef<string | null>(null);
+  // デッキの読み直しが済むまでは、ほかの端末とそろえる操作をさせない。
+  const [syncReady, setSyncReady] = useState(false);
   useEffect(() => {
     const backup = state.data?.deckBackup;
     if (!state.data) return;
     const key = backup?.savedAt ?? "local-only";
     if (backupCheckedRef.current === key) return;
     backupCheckedRef.current = key;
+    const loadedDecks = state.data.decks.length;
     void (async () => {
       const savedAtOf = (text: string | null) => {
         if (!text) return 0;
@@ -25307,7 +25316,11 @@ export function App() {
       const localText = localStorage.getItem("loveca-deck-backup");
       const text =
         savedAtOf(localText) > savedAtOf(serverText) ? localText : serverText;
-      if (!text) return;
+      if (!text) {
+        startSync();
+        setSyncReady(true);
+        return;
+      }
       try {
         localStorage.setItem("loveca-deck-backup", text);
       } catch {
@@ -25316,11 +25329,14 @@ export function App() {
       try {
         const result = await api.restoreDeckBackup({ backup: text });
         if (result.restored > 0) {
-          setNotice(
+          // ページを開いたときの読み直しは毎回のことなので、知らせない。
+          if (loadedDecks > 0) setNotice(
             `バックアップから${result.restored}個のデッキを復元しました（${result.restoredNames.join("、")}）`,
           );
           void queryClient.invalidateQueries({ queryKey: ["state"] });
         }
+        startSync();
+        setSyncReady(true);
       } catch {
         backupCheckedRef.current = null;
       }
@@ -25335,6 +25351,48 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["cards"] });
     },
   });
+
+  // 共通のデッキ置き場: 編集の保存中は見送り、届いた変更は編集中の画面にも出す。
+  useEffect(() => {
+    setSyncHooks({
+      busy: () =>
+        recipePendingRef.current.size +
+          recipeSavingRef.current.size +
+          notePendingRef.current.size +
+          noteSavingRef.current.size >
+        0,
+      onApplied: ({ changedIds, copies }) => {
+        const editing = editingDeckRef.current;
+        if (editing && changedIds.includes(editing.id)) void loadEditingDeck(editing.id);
+        if (copies.length > 0) {
+          setNotice(
+            `2台の端末で別々に変えたデッキがあったので、片方を${copies.map((n) => `「${n}」`).join("")}として残しました。`,
+          );
+        }
+      },
+    });
+  }, [loadEditingDeck]);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [linkCode, setLinkCode] = useState<string | null>(null);
+  // QRコードから開いたとき: 合言葉を住所欄から消して、つなぐか確認する。
+  useEffect(() => {
+    const readLink = () => {
+      if (!location.hash.startsWith("#link=")) return;
+      const code = parsePassphrase(location.hash);
+      history.replaceState(null, "", location.pathname + location.search);
+      if (!code) {
+        setNotice("つなぐためのリンクが正しくありません。QRコードをもう一度読み取ってください。");
+      } else if (syncEngine.getStatus().code === code) {
+        setNotice("この端末は、もうつながっています。");
+      } else {
+        setLinkCode(code);
+        setSyncOpen(true);
+      }
+    };
+    readLink();
+    window.addEventListener("hashchange", readLink);
+    return () => window.removeEventListener("hashchange", readLink);
+  }, []);
 
   const wideScreen = useWideScreen();
   const [wishOpen, setWishOpen] = useState(false);
@@ -25580,6 +25638,17 @@ export function App() {
             onImportedDeck={handleImportedDeck}
             onDeckDeleted={handleDeckDeleted}
             onGoCatalog={goCatalogTop}
+            onOpenSync={() => setSyncOpen(true)}
+          />
+        )}
+        {syncOpen && syncReady && (
+          <SyncPanel
+            linkCode={linkCode}
+            deckCount={data.decks.length}
+            onClose={() => {
+              setSyncOpen(false);
+              setLinkCode(null);
+            }}
           />
         )}
         <div hidden={tab !== "solo"} className="h-full min-h-0">
