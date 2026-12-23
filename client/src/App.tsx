@@ -2808,23 +2808,21 @@ function DeckGauge({ stats }: { stats: DeckStats }) {
 /**
  * ブレードハート内訳のチップ1行（デッキ詳細と、一人回しの山札一覧で共用）。
  */
-function BladeHeartChipRow({
-  entries,
-  scope = "デッキ内",
-}: {
-  entries: Array<{ card: Card; count: number }>;
-  scope?: string;
-}) {
+/**
+ * デッキ内のブレードハート内訳（色・橙・ALL・スコア・ドロー・無色の個数と、非ブレードの枚数）。
+ * 画面表示とデッキ画像出力で同じ数字を使うために共通化している。
+ */
+function countBladeHeartChips(
+  entries: Array<{ card: Card; count: number }>,
+): Array<{ label: string; key: string | null; count: number; unit: string }> {
   const colorCounts = HEART_COLORS.map(() => 0);
   let orange = 0;
   let all = 0;
   let score = 0;
   let draw = 0;
   let none = 0;
-  let total = 0;
   for (const { card, count } of entries) {
     if (card.kind === "エネルギー") continue;
-    total += count;
     let has = false;
     const label = (card.bladeHeart ?? "").trim();
     if (label && label !== "-") {
@@ -2857,27 +2855,37 @@ function BladeHeartChipRow({
     }
     if (!has) none += count;
   }
-  const chips: Array<{
-    label: string;
-    count: number;
-    unit: string;
-    option?: BladeHeartOption;
-  }> = [
+  return [
     ...HEART_COLORS.slice(1).map((color, i) => ({
       label: color,
+      key: color,
       count: colorCounts[i + 1] ?? 0,
       unit: "個",
-      option: bladeHeartOption(color),
     })),
-    ...(orange > 0
-      ? [{ label: "橙", count: orange, unit: "個", option: bladeHeartOption("橙") }]
-      : []),
-    { label: "ALL", count: all, unit: "個", option: bladeHeartOption("ALL") },
-    { label: "スコア", count: score, unit: "個", option: bladeHeartOption("スコア") },
-    { label: "ドロー", count: draw, unit: "個", option: bladeHeartOption("ドロー") },
-    { label: "無色", count: colorCounts[0] ?? 0, unit: "個", option: bladeHeartOption("無") },
-    { label: "非ブレード", count: none, unit: "枚" },
+    ...(orange > 0 ? [{ label: "橙", key: "橙", count: orange, unit: "個" }] : []),
+    { label: "ALL", key: "ALL", count: all, unit: "個" },
+    { label: "スコア", key: "スコア", count: score, unit: "個" },
+    { label: "ドロー", key: "ドロー", count: draw, unit: "個" },
+    { label: "無色", key: "無", count: colorCounts[0] ?? 0, unit: "個" },
+    { label: "非ブレード", key: null, count: none, unit: "枚" },
   ];
+}
+
+function BladeHeartChipRow({
+  entries,
+  scope = "デッキ内",
+}: {
+  entries: Array<{ card: Card; count: number }>;
+  scope?: string;
+}) {
+  const total = entries.reduce(
+    (a, e) => a + (e.card.kind === "エネルギー" ? 0 : e.count),
+    0,
+  );
+  const chips = countBladeHeartChips(entries).map((chip) => ({
+    ...chip,
+    option: chip.key ? bladeHeartOption(chip.key) : undefined,
+  }));
   return (
       <div
         className="flex flex-wrap items-center gap-1.5"
@@ -3759,6 +3767,167 @@ function KeyCardPicker({
   );
 }
 
+const DECK_IMAGE_FONT = '"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif';
+
+/** デッキ画像用にカード画像（自前の縮小版）を取得する。取れなかったカードは文字の枠で描く。 */
+async function loadCardImagesForDeckImage(ids: number[]): Promise<Map<number, HTMLImageElement>> {
+  const loaded = new Map<number, HTMLImageElement>();
+  if (ids.length === 0) return loaded;
+  try {
+    const { images } = await api.getCardImages({ ids, size: "small" });
+    await Promise.all(
+      images.map(
+        ({ id, url }) =>
+          new Promise<void>((resolve) => {
+            if (!url) return resolve();
+            const img = new Image();
+            img.onload = () => {
+              loaded.set(id, img);
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = url;
+          }),
+      ),
+    );
+  } catch {
+    // 画像が取れなくても、カード名入りの枠で出力する。
+  }
+  return loaded;
+}
+
+/**
+ * デッキ1件分の画像（PNG）を作る。エネルギーは含めない。
+ * 上部左：まなカーブ、上部右：デッキコード、中央：カードリスト、下部：ブレードハート。
+ */
+async function renderDeckImage(
+  deckName: string,
+  deckCode: string,
+  entries: DeckEntry[],
+): Promise<Blob> {
+  const cards = [
+    ...entries.filter((e) => e.card.kind === "メンバー"),
+    ...entries.filter((e) => e.card.kind === "ライブ"),
+  ];
+  const stats = analyzeDeckEntries(cards);
+  const images = await loadCardImagesForDeckImage(cards.map((e) => e.card.id));
+  const hearts = countBladeHeartChips(cards);
+
+  const W = 1200;
+  const PAD = 28;
+  const COLS = 10;
+  const GAP = 8;
+  const HEADER_H = 176;
+  const HEARTS_H = 64;
+  const cellW = (W - PAD * 2 - GAP * (COLS - 1)) / COLS;
+  const cellH = (cellW * 7) / 5;
+  const rows = Math.max(1, Math.ceil(cards.length / COLS));
+  const cardsTop = PAD + HEADER_H;
+  const heartsTop = cardsTop + rows * (cellH + GAP) + 8;
+  const H = heartsTop + HEARTS_H + PAD - 16;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W * 2;
+  canvas.height = H * 2;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("画像を作れませんでした（描画に対応していない環境です）");
+  ctx.scale(2, 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+  ctx.textBaseline = "alphabetic";
+
+  // ヘッダー：デッキ名（左上）とデッキコード（右上）
+  ctx.fillStyle = "#111111";
+  ctx.font = `bold 30px ${DECK_IMAGE_FONT}`;
+  ctx.textAlign = "left";
+  ctx.fillText(deckName, PAD, PAD + 30, W * 0.5);
+  ctx.textAlign = "right";
+  ctx.font = `bold 34px ui-monospace, Menlo, Consolas, monospace`;
+  ctx.fillText(deckCode || "未発行", W - PAD, PAD + 34);
+
+  // まなカーブ（上部左、コンパクトに）
+  const curveTop = PAD + 56;
+  const curveW = 520;
+  const curveBaseline = curveTop + 88;
+  const barMaxH = 56;
+  const maxCurve = Math.max(1, ...stats.costCurve.map((b) => b.count));
+  ctx.font = `bold 15px ${DECK_IMAGE_FONT}`;
+  ctx.fillStyle = "#444444";
+  ctx.textAlign = "left";
+  ctx.fillText("まなカーブ", PAD, curveTop + 12);
+  const barGap = 8;
+  const barW = (curveW - barGap * (stats.costCurve.length - 1)) / stats.costCurve.length;
+  stats.costCurve.forEach((bucket, i) => {
+    const x = PAD + i * (barW + barGap);
+    const h = Math.max(3, Math.round((bucket.count / maxCurve) * barMaxH));
+    ctx.fillStyle = "#1d9bd6";
+    ctx.fillRect(x, curveBaseline - h, barW, h);
+    ctx.fillStyle = "#111111";
+    ctx.font = `bold 15px ${DECK_IMAGE_FONT}`;
+    ctx.textAlign = "center";
+    ctx.fillText(String(bucket.count), x + barW / 2, curveBaseline - h - 4);
+    ctx.fillStyle = "#555555";
+    ctx.font = `14px ${DECK_IMAGE_FONT}`;
+    ctx.fillText(bucket.label, x + barW / 2, curveBaseline + 16);
+  });
+
+  // カードリスト（中央、大きく）
+  cards.forEach(({ card, count }, i) => {
+    const x = PAD + (i % COLS) * (cellW + GAP);
+    const y = cardsTop + Math.floor(i / COLS) * (cellH + GAP);
+    ctx.fillStyle = "#f3f3f3";
+    ctx.fillRect(x, y, cellW, cellH);
+    const img = images.get(card.id);
+    if (img && img.naturalWidth > 0) {
+      const scale = Math.min(cellW / img.naturalWidth, cellH / img.naturalHeight);
+      const dw = img.naturalWidth * scale;
+      const dh = img.naturalHeight * scale;
+      ctx.drawImage(img, x + (cellW - dw) / 2, y + (cellH - dh) / 2, dw, dh);
+    } else {
+      ctx.fillStyle = "#555555";
+      ctx.font = `12px ${DECK_IMAGE_FONT}`;
+      ctx.textAlign = "center";
+      ctx.fillText(card.name, x + cellW / 2, y + cellH / 2, cellW - 8);
+    }
+    // 枚数（右下）
+    const label = `×${count}`;
+    ctx.font = `bold 14px ${DECK_IMAGE_FONT}`;
+    ctx.textAlign = "right";
+    const tw = ctx.measureText(label).width + 10;
+    ctx.fillStyle = "#111111";
+    ctx.fillRect(x + cellW - tw - 2, y + cellH - 22, tw, 20);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, x + cellW - 7, y + cellH - 7);
+  });
+
+  // ブレードハート（下部）
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#111111";
+  ctx.font = `bold 16px ${DECK_IMAGE_FONT}`;
+  ctx.fillText("ブレードハート", PAD, heartsTop + 20);
+  ctx.font = `15px ${DECK_IMAGE_FONT}`;
+  const heartText = hearts
+    .filter((h) => h.count > 0)
+    .map((h) => `${h.label}${h.count}${h.unit}`)
+    .join("   ");
+  ctx.fillText(heartText || "なし", PAD, heartsTop + 44, W - PAD * 2);
+
+  return await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("画像の書き出しに失敗しました"))), "image/png"),
+  );
+}
+
+function downloadDeckImage(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /**
  * デッキ内容ポップアップの共通表示。
  * view = マイデッキのデッキ内容確認（編集ボタン付き、枚数変更なし）
@@ -3838,7 +4007,24 @@ function DeckPopupContent({
       setNotice(e instanceof Error ? e.message : "デッキコード発行に失敗しました"),
   });
 
-  const canPublish = mode === "edit";
+  const canPublish = true;
+  const [imageBusy, setImageBusy] = useState(false);
+
+  // デッキ1件分の画像（PNG）を作ってダウンロードする。
+  const exportDeckImage = async () => {
+    setImageBusy(true);
+    setNotice("");
+    try {
+      await onBeforePublish?.();
+      const blob = await renderDeckImage(deckName, deckCode, entries);
+      const safeName = deckName.replace(/[\\/:*?"<>|]/g, "_") || "deck";
+      downloadDeckImage(blob, `${safeName}.png`);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "画像の作成に失敗しました");
+    } finally {
+      setImageBusy(false);
+    }
+  };
 
   return (
     <div
@@ -3890,6 +4076,15 @@ function DeckPopupContent({
                 </span>
               )}
               <span className="ml-auto flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void exportDeckImage()}
+                  disabled={imageBusy || entries.length === 0}
+                  aria-label={`デッキ「${deckName}」の画像を作る`}
+                  className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-black disabled:opacity-50"
+                >
+                  {imageBusy ? "作成中…" : "画像を作る"}
+                </button>
                 {mode === "view" && onEdit && (
                   <button
                     type="button"
@@ -4041,12 +4236,6 @@ function DeckPopupContent({
                   未発行
                 </span>
                 デッキコードは未発行です。
-              </p>
-            )}
-
-            {mode === "view" && (
-              <p className="mt-3 text-sm text-[var(--dim)]">
-                発行は編集中デッキでできます。
               </p>
             )}
 
