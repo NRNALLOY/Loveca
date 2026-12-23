@@ -24179,9 +24179,9 @@ function SoloPlay({
                       デッキを選んでください
                     </option>
                     {deckOptions.map((d) => (
-                      <option key={d.id} value={d.id} disabled={!soloDeckUsable(d, editorChecked)}>
+                      <option key={d.id} value={d.id} disabled={!soloDeckUsable(d, true)}>
                         {d.name}（メンバー{d.memberCount} / ライブ{d.liveCount} / エネルギー{d.energyCount}）
-                        {soloDeckUsable(d, editorChecked) ? "" : "（未完成）"}
+                        {!soloDeckUsable(d, true) ? "（未完成）" : d.legal ? "" : "（エディターのみ）"}
                       </option>
                     ))}
                   </select>
@@ -24190,7 +24190,7 @@ function SoloPlay({
                       {editorChecked
                         ? "メンバー48枚・ライブ12枚がそろっていないため使えません。"
                         : soloDeckUsable(summary, true)
-                          ? "このデッキは構築条件を満たしていないため、エディターモードでだけ使えます。"
+                          ? "このデッキはエディターモードで使えます。下の「エディターモード」にチェックを入れてください。"
                           : "このデッキは構築条件を満たしていないため選択できません。"}
                     </span>
                   )}
