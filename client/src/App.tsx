@@ -3744,25 +3744,58 @@ function KeyCardPicker({
 
 const DECK_IMAGE_FONT = '"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif';
 
+/** 画像を読み込む。読めなければ null。 */
+function loadImageOrNull(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/** 非ブレード（ブレードハートなし）の斜線ハート。画面の「なし」アイコンと同じ形。 */
+function drawNoBladeHeartIcon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 32, size / 32);
+  ctx.save();
+  ctx.translate(1.6, 1.6);
+  ctx.scale(0.9, 0.9);
+  ctx.fillStyle = "#cfc9e8";
+  ctx.fill(
+    new Path2D(
+      "M16 28.5C8.2 21.6 3.2 17 3.2 11.1 3.2 6.7 6.4 3.6 10.2 3.6c2.5 0 4.6 1.3 5.8 3.3 1.2-2 3.3-3.3 5.8-3.3 3.8 0 7 3.1 7 7.5 0 5.9-5 10.5-12.8 17.4Z",
+    ),
+  );
+  ctx.restore();
+  ctx.strokeStyle = "#6d639c";
+  ctx.lineWidth = 3;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(5, 27);
+  ctx.lineTo(27, 5);
+  ctx.stroke();
+  ctx.restore();
+}
+
 /** デッキ画像用にカード画像（自前の縮小版）を取得する。取れなかったカードは文字の枠で描く。 */
 async function loadCardImagesForDeckImage(ids: number[]): Promise<Map<number, HTMLImageElement>> {
   const loaded = new Map<number, HTMLImageElement>();
   if (ids.length === 0) return loaded;
   try {
-    const { images } = await api.getCardImages({ ids, size: "small" });
+    const { images } = await api.getCardImages({ ids, size: "large" });
     await Promise.all(
       images.map(
-        ({ id, url }) =>
-          new Promise<void>((resolve) => {
-            if (!url) return resolve();
-            const img = new Image();
-            img.onload = () => {
-              loaded.set(id, img);
-              resolve();
-            };
-            img.onerror = () => resolve();
-            img.src = url;
-          }),
+        async ({ id, url }) => {
+          const img = url ? await loadImageOrNull(url) : null;
+          if (img) loaded.set(id, img);
+        },
       ),
     );
   } catch {
@@ -3773,33 +3806,60 @@ async function loadCardImagesForDeckImage(ids: number[]): Promise<Map<number, HT
 
 /**
  * デッキ1件分の画像（PNG）を作る。エネルギーは含めない。
- * 上部左：まなカーブ、上部右：デッキコード、中央：カードリスト、下部：ブレードハート。
+ * 上部左：デッキ名とブレードハート（アイコン）、上部右：デッキコードとコスト別の枚数グラフ、
+ * 下：カードリスト（メンバーに続けて、ライブを同じ縮尺の横向きで並べる）。
  */
 async function renderDeckImage(
   deckName: string,
   deckCode: string,
   entries: DeckEntry[],
 ): Promise<Blob> {
-  const cards = [
-    ...entries.filter((e) => e.card.kind === "メンバー"),
-    ...entries.filter((e) => e.card.kind === "ライブ"),
-  ];
+  const members = entries.filter((e) => e.card.kind === "メンバー");
+  const lives = entries.filter((e) => e.card.kind === "ライブ");
+  const cards = [...members, ...lives];
   const stats = analyzeDeckEntries(cards);
-  const images = await loadCardImagesForDeckImage(cards.map((e) => e.card.id));
-  const hearts = countBladeHeartChips(cards);
+  const hearts = countBladeHeartChips(cards).filter((h) => h.count > 0);
+  const [images, heartIcons] = await Promise.all([
+    loadCardImagesForDeckImage(cards.map((e) => e.card.id)),
+    Promise.all(
+      hearts.map((h) => {
+        const src = h.key ? bladeHeartOption(h.key)?.image : undefined;
+        return src ? loadImageOrNull(src) : Promise.resolve(null);
+      }),
+    ),
+  ]);
 
   const W = 1200;
   const PAD = 28;
-  const COLS = 10;
+  const COLS = 8;
   const GAP = 8;
   const HEADER_H = 176;
-  const HEARTS_H = 64;
   const cellW = (W - PAD * 2 - GAP * (COLS - 1)) / COLS;
-  const cellH = (cellW * 7) / 5;
-  const rows = Math.max(1, Math.ceil(cards.length / COLS));
-  const cardsTop = PAD + HEADER_H;
-  const heartsTop = cardsTop + rows * (cellH + GAP) + 8;
-  const H = heartsTop + HEARTS_H + PAD - 16;
+  const memberH = (cellW * 7) / 5;
+  // メンバーに続けてライブを左から詰める。ライブは同じカードを横に倒した大きさ
+  // （幅＝メンバーの高さ、高さ＝メンバーの幅）で、段の下端にそろえる。
+  const placed: Array<{ entry: DeckEntry; x: number; y: number; w: number; h: number }> = [];
+  let rowStart = 0;
+  let rowX = PAD;
+  let rowTop = PAD + HEADER_H;
+  const closeRow = () => {
+    const row = placed.slice(rowStart);
+    const rowH = Math.max(0, ...row.map((p) => p.h));
+    for (const p of row) p.y = rowTop + rowH - p.h;
+    rowTop += rowH + GAP;
+    rowStart = placed.length;
+    rowX = PAD;
+  };
+  for (const entry of cards) {
+    const isLive = entry.card.kind === "ライブ";
+    const w = isLive ? memberH : cellW;
+    const h = isLive ? cellW : memberH;
+    if (rowX > PAD && rowX + w > W - PAD + 0.5) closeRow();
+    placed.push({ entry, x: rowX, y: 0, w, h });
+    rowX += w + GAP;
+  }
+  if (rowStart < placed.length) closeRow();
+  const H = Math.ceil(rowTop - GAP + PAD);
 
   const canvas = document.createElement("canvas");
   canvas.width = W * 2;
@@ -3807,85 +3867,111 @@ async function renderDeckImage(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("画像を作れませんでした（描画に対応していない環境です）");
   ctx.scale(2, 2);
+  ctx.imageSmoothingQuality = "high";
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, W, H);
   ctx.textBaseline = "alphabetic";
 
-  // ヘッダー：デッキ名（左上）とデッキコード（右上）
+  // デッキ名（左上）とデッキコード（右上）
   ctx.fillStyle = "#111111";
   ctx.font = `bold 30px ${DECK_IMAGE_FONT}`;
   ctx.textAlign = "left";
-  ctx.fillText(deckName, PAD, PAD + 30, W * 0.5);
+  ctx.fillText(deckName, PAD, PAD + 30, W * 0.7);
   ctx.textAlign = "right";
   ctx.font = `bold 34px ui-monospace, Menlo, Consolas, monospace`;
   ctx.fillText(deckCode || "未発行", W - PAD, PAD + 34);
 
-  // まなカーブ（上部左、コンパクトに）
-  const curveTop = PAD + 56;
-  const curveW = 520;
-  const curveBaseline = curveTop + 88;
-  const barMaxH = 56;
+  // コスト別の枚数グラフ（右上、デッキコードの下）
+  const curveW = 440;
+  const curveLeft = W - PAD - curveW;
+  const curveBaseline = PAD + 144;
+  const barMaxH = 60;
   const maxCurve = Math.max(1, ...stats.costCurve.map((b) => b.count));
-  ctx.font = `bold 15px ${DECK_IMAGE_FONT}`;
-  ctx.fillStyle = "#444444";
-  ctx.textAlign = "left";
-  ctx.fillText("まなカーブ", PAD, curveTop + 12);
   const barGap = 8;
   const barW = (curveW - barGap * (stats.costCurve.length - 1)) / stats.costCurve.length;
+  ctx.textAlign = "center";
   stats.costCurve.forEach((bucket, i) => {
-    const x = PAD + i * (barW + barGap);
+    const x = curveLeft + i * (barW + barGap);
     const h = Math.max(3, Math.round((bucket.count / maxCurve) * barMaxH));
     ctx.fillStyle = "#1d9bd6";
     ctx.fillRect(x, curveBaseline - h, barW, h);
     ctx.fillStyle = "#111111";
-    ctx.font = `bold 15px ${DECK_IMAGE_FONT}`;
-    ctx.textAlign = "center";
-    ctx.fillText(String(bucket.count), x + barW / 2, curveBaseline - h - 4);
+    ctx.font = `bold 17px ${DECK_IMAGE_FONT}`;
+    ctx.fillText(String(bucket.count), x + barW / 2, curveBaseline - h - 5);
     ctx.fillStyle = "#555555";
     ctx.font = `14px ${DECK_IMAGE_FONT}`;
-    ctx.fillText(bucket.label, x + barW / 2, curveBaseline + 16);
+    ctx.fillText(bucket.label, x + barW / 2, curveBaseline + 17);
   });
 
-  // カードリスト（中央、大きく）
-  cards.forEach(({ card, count }, i) => {
-    const x = PAD + (i % COLS) * (cellW + GAP);
-    const y = cardsTop + Math.floor(i / COLS) * (cellH + GAP);
-    ctx.fillStyle = "#f3f3f3";
-    ctx.fillRect(x, y, cellW, cellH);
+  // ブレードハート（左上、アイコンと数字。入りきらなければ2段目へ）
+  const ICON = 40;
+  const heartsRight = curveLeft - 24;
+  let heartX = PAD;
+  let heartY = PAD + 58;
+  ctx.textAlign = "left";
+  ctx.font = `bold 28px ${DECK_IMAGE_FONT}`;
+  hearts.forEach((heart, i) => {
+    const text = String(heart.count);
+    const chipW = ICON + 6 + ctx.measureText(text).width;
+    if (heartX > PAD && heartX + chipW > heartsRight) {
+      heartX = PAD;
+      heartY += ICON + 12;
+    }
+    const icon = heartIcons[i];
+    if (icon) {
+      const scale = Math.min(ICON / icon.naturalWidth, ICON / icon.naturalHeight);
+      const dw = icon.naturalWidth * scale;
+      const dh = icon.naturalHeight * scale;
+      ctx.save();
+      if (heart.key === "ドロー") {
+        // 白いカードの絵なので、白い背景でも形が分かるように影をつける。
+        ctx.shadowColor = "rgba(34,28,69,0.9)";
+        ctx.shadowBlur = 4;
+      }
+      ctx.drawImage(icon, heartX + (ICON - dw) / 2, heartY + (ICON - dh) / 2, dw, dh);
+      ctx.restore();
+    } else if (heart.key === null) {
+      drawNoBladeHeartIcon(ctx, heartX, heartY, ICON);
+    } else {
+      ctx.save();
+      ctx.fillStyle = "#555555";
+      ctx.font = `bold 14px ${DECK_IMAGE_FONT}`;
+      ctx.fillText(heart.label, heartX, heartY + ICON / 2 + 5, ICON);
+      ctx.restore();
+    }
+    ctx.fillStyle = "#111111";
+    ctx.fillText(text, heartX + ICON + 6, heartY + ICON / 2 + 10);
+    heartX += chipW + 24;
+  });
+
+  // カードリスト
+  for (const { entry, x, y, w, h } of placed) {
+    const { card, count } = entry;
     const img = images.get(card.id);
-    if (img && img.naturalWidth > 0) {
-      const scale = Math.min(cellW / img.naturalWidth, cellH / img.naturalHeight);
+    if (img) {
+      const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
       const dw = img.naturalWidth * scale;
       const dh = img.naturalHeight * scale;
-      ctx.drawImage(img, x + (cellW - dw) / 2, y + (cellH - dh) / 2, dw, dh);
+      ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
     } else {
+      ctx.fillStyle = "#eeeeee";
+      ctx.fillRect(x, y, w, h);
       ctx.fillStyle = "#555555";
       ctx.font = `12px ${DECK_IMAGE_FONT}`;
       ctx.textAlign = "center";
-      ctx.fillText(card.name, x + cellW / 2, y + cellH / 2, cellW - 8);
+      ctx.fillText(card.name, x + w / 2, y + h / 2, w - 8);
     }
     // 枚数（右下）
-    const label = `×${count}`;
-    ctx.font = `bold 14px ${DECK_IMAGE_FONT}`;
-    ctx.textAlign = "right";
-    const tw = ctx.measureText(label).width + 10;
+    const label = String(count);
+    ctx.font = `bold 28px ${DECK_IMAGE_FONT}`;
+    const boxH = 34;
+    const boxW = Math.max(boxH, ctx.measureText(label).width + 14);
     ctx.fillStyle = "#111111";
-    ctx.fillRect(x + cellW - tw - 2, y + cellH - 22, tw, 20);
+    ctx.fillRect(x + w - boxW - 2, y + h - boxH - 2, boxW, boxH);
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(label, x + cellW - 7, y + cellH - 7);
-  });
-
-  // ブレードハート（下部）
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#111111";
-  ctx.font = `bold 16px ${DECK_IMAGE_FONT}`;
-  ctx.fillText("ブレードハート", PAD, heartsTop + 20);
-  ctx.font = `15px ${DECK_IMAGE_FONT}`;
-  const heartText = hearts
-    .filter((h) => h.count > 0)
-    .map((h) => `${h.label}${h.count}${h.unit}`)
-    .join("   ");
-  ctx.fillText(heartText || "なし", PAD, heartsTop + 44, W - PAD * 2);
+    ctx.textAlign = "center";
+    ctx.fillText(label, x + w - boxW / 2 - 2, y + h - 9);
+  }
 
   return await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("画像の書き出しに失敗しました"))), "image/png"),
