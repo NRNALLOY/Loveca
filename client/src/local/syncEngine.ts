@@ -29,6 +29,8 @@ export interface SyncStatus {
   phase: "off" | "idle" | "syncing" | "error";
   message: string;
   lastSyncedAt: number;
+  /** 続けて通信できなかった回数（つながりは残っていて、自動でやり直す）。 */
+  offlineCount: number;
 }
 
 export interface SyncDeps {
@@ -74,7 +76,7 @@ function readDoc(text: string): SyncDoc {
 
 export function createSyncEngine(deps: SyncDeps) {
   const listeners = new Set<() => void>();
-  let status: SyncStatus = { code: null, phase: "off", message: "", lastSyncedAt: 0 };
+  let status: SyncStatus = { code: null, phase: "off", message: "", lastSyncedAt: 0, offlineCount: 0 };
   let keys: { code: string; keys: VaultKeys } | null = null;
   // 置き場の中身の控え。変わっていなければ、もう一度受け取らない。
   let known: { code: string; version: number; doc: SyncDoc } | null = null;
@@ -263,11 +265,13 @@ export function createSyncEngine(deps: SyncDeps) {
   };
   const fail = (error: unknown) => {
     const message = error instanceof Error ? error.message : "そろえられませんでした。";
-    if (message) setStatus({ phase: "error", message });
+    const offline = error instanceof SyncError && error.kind === "offline";
+    if (message) setStatus({ phase: "error", message, offlineCount: offline ? status.offlineCount + 1 : 0 });
+    return offline;
   };
 
   /** 置き場とそろえる。編集中で見送ったときは "busy"。 */
-  const sync = (creating = false): Promise<"done" | "busy" | "off" | "error"> =>
+  const sync = (creating = false): Promise<"done" | "busy" | "off" | "error" | "offline"> =>
     locked(async () => {
       const saved = read();
       if (!saved) {
@@ -277,11 +281,10 @@ export function createSyncEngine(deps: SyncDeps) {
       setStatus({ code: saved.code, phase: "syncing" });
       try {
         const result = await syncOnce(saved.code, creating);
-        setStatus({ phase: "idle", message: "", lastSyncedAt: read()?.lastSyncedAt ?? 0 });
+        setStatus({ phase: "idle", message: "", lastSyncedAt: read()?.lastSyncedAt ?? 0, offlineCount: 0 });
         return result;
       } catch (error) {
-        fail(error);
-        return "error";
+        return fail(error) ? "offline" : "error";
       }
     });
 
@@ -296,7 +299,7 @@ export function createSyncEngine(deps: SyncDeps) {
       firstRun = true;
     });
     const result = await sync(creating);
-    if (result === "error") {
+    if (result === "error" || result === "offline") {
       const message = status.message;
       if (creating) {
         await leave();
@@ -318,7 +321,7 @@ export function createSyncEngine(deps: SyncDeps) {
 
   const initial = read();
   if (initial) {
-    status = { code: initial.code, phase: "idle", message: "", lastSyncedAt: initial.lastSyncedAt };
+    status = { code: initial.code, phase: "idle", message: "", lastSyncedAt: initial.lastSyncedAt, offlineCount: 0 };
   }
 
   return {

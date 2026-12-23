@@ -307,9 +307,14 @@ describe("2台の端末でそろえる", () => {
     await a.add("外で作った");
     await a.engine.sync();
     expect(a.engine.getStatus().phase).toBe("error");
+    expect(await a.engine.sync()).toBe("offline");
+    // 通信できなくても、つながり（合言葉）は残る。
+    expect(a.engine.getStatus().offlineCount).toBe(2);
+    expect(a.engine.getStatus().code).not.toBeNull();
     const a2 = await reopen(a);
     online = true;
     await a2.engine.sync();
+    expect(a2.engine.getStatus()).toMatchObject({ phase: "idle", offlineCount: 0 });
     await b.engine.sync();
     expect(await b.count("A")).toBe(4);
     expect(await b.names()).toEqual(["A", "外で作った"]);

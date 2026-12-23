@@ -1,7 +1,7 @@
 // 「端末をつなぐ」画面: スマホとPCで同じデッキを見るための設定。
 import qrcode from "qrcode-generator";
 import { useMemo, useState, type ReactNode } from "react";
-import { syncEngine, useSyncStatus } from "./local/sync";
+import { keepStorage, syncEngine, useSyncStatus } from "./local/sync";
 import { formatPassphrase, parsePassphrase } from "./local/syncCrypto";
 
 const clock = (ms: number) =>
@@ -10,13 +10,20 @@ const clock = (ms: number) =>
 const plain = "min-h-11 border border-[var(--border)] bg-[var(--surface)] px-4 text-sm font-black disabled:opacity-50";
 const primary = "min-h-11 bg-[var(--accent)] px-4 text-sm font-black text-[var(--on-accent)] disabled:opacity-50";
 
+/** 通信できない間の表示。つなぎ直しは自動なので、警告にはしない。 */
+const offlineText = (count: number) =>
+  count < 4 ? "つなぎ直しています…" : "電波が届いたら自動でそろえます（設定は残っています）";
+
 /** マイデッキの上に出す1行。押すと「端末をつなぐ」画面を開く。 */
 export function SyncStatusLine({ onOpen }: { onOpen: () => void }) {
   const status = useSyncStatus();
+  const waiting = status.offlineCount > 0;
   const text =
     status.phase === "off"
       ? "スマホとPCで同じデッキを見る"
-      : status.phase === "error"
+      : waiting
+        ? offlineText(status.offlineCount)
+        : status.phase === "error"
         ? "⚠ そろえられていません"
         : status.lastSyncedAt > 0
           ? `✓ ほかの端末とそろえました（${clock(status.lastSyncedAt)}）`
@@ -26,7 +33,9 @@ export function SyncStatusLine({ onOpen }: { onOpen: () => void }) {
       type="button"
       onClick={onOpen}
       className={`mt-2 flex min-h-11 w-full items-center justify-between gap-2 border bg-[var(--surface)] px-3 text-left text-sm font-bold ${
-        status.phase === "error"
+        waiting
+          ? "border-[var(--border)] text-[var(--dim)]"
+          : status.phase === "error"
           ? "border-[var(--bad)] text-[var(--bad)]"
           : status.phase === "off"
             ? "border-[var(--cyan)] text-[var(--cyan-ink)]"
@@ -119,6 +128,7 @@ export function SyncPanel({
     setDone("");
     try {
       await work();
+      keepStorage();
       setDone(message);
       setConfirm(null);
     } catch (e) {
@@ -235,8 +245,10 @@ export function SyncPanel({
             </>
           ) : (
             <>
-              <p className={`text-sm font-bold ${status.phase === "error" ? "text-[var(--bad)]" : "text-[var(--good)]"}`}>
-                {status.phase === "error"
+              <p className={`text-sm font-bold ${status.offlineCount > 0 ? "text-[var(--dim)]" : status.phase === "error" ? "text-[var(--bad)]" : "text-[var(--good)]"}`}>
+                {status.offlineCount > 0
+                  ? offlineText(status.offlineCount)
+                  : status.phase === "error"
                   ? status.message
                   : status.phase === "syncing"
                     ? "そろえています…"
