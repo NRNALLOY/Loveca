@@ -1,6 +1,8 @@
 import {
+  createContext,
   Fragment,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -271,12 +273,13 @@ function analyzeDeckEntries(entries: DeckEntry[]): DeckStats {
   const energyCount = sum(energies);
   const points = entries.reduce((a, e) => a + e.card.points * e.count, 0);
   const buckets: Array<{ label: string; test: (cost: number) => boolean }> = [
-    { label: "2", test: (c) => c <= 2 },
-    { label: "4-5", test: (c) => c >= 4 && c <= 5 },
-    { label: "7", test: (c) => c >= 6 && c <= 7 },
-    { label: "9-10", test: (c) => c >= 8 && c <= 10 },
-    { label: "11-13", test: (c) => c >= 11 && c <= 13 },
-    { label: "15+", test: (c) => c >= 15 },
+    { label: "0-3", test: (c) => c <= 3 },
+    { label: "4", test: (c) => c === 4 },
+    { label: "5-8", test: (c) => c >= 5 && c <= 8 },
+    { label: "9", test: (c) => c === 9 },
+    { label: "10-11", test: (c) => c >= 10 && c <= 11 },
+    { label: "12-15", test: (c) => c >= 12 && c <= 15 },
+    { label: "16+", test: (c) => c >= 16 },
   ];
   const costCurve = buckets.map((bucket) => ({
     label: bucket.label,
@@ -315,6 +318,15 @@ function analyzeDeckEntries(entries: DeckEntry[]): DeckStats {
     warnings,
     legal: warnings.length === 0,
   };
+}
+
+/** 編集中デッキの、同一カードナンバーごとの合計枚数（レアリティ違いも合算）。 */
+const DeckBaseTotalsContext = createContext<Map<string, number>>(new Map());
+
+/** これ以上デッキに入れられないカードか（メンバー・ライブは同一カードナンバー4枚、エネルギーは12枚まで）。 */
+function useDeckCardFull(card: Card, count: number): boolean {
+  const totals = useContext(DeckBaseTotalsContext);
+  return card.kind === "エネルギー" ? count >= 12 : (totals.get(card.baseNumber) ?? 0) >= 4;
 }
 
 const HEART_COLORS = ["無", "桃", "赤", "黄", "緑", "青", "紫"];
@@ -1065,11 +1077,13 @@ function TagChips({ tags }: { tags: string[] }) {
 }
 
 function CountStepper({
+  card,
   count,
   onChange,
   label,
   compact = false,
 }: {
+  card: Card;
   count: number;
   onChange: (next: number) => void;
   label: string;
@@ -1077,6 +1091,7 @@ function CountStepper({
   compact?: boolean;
 }) {
   const buttonClass = compact ? "h-9 w-8" : "h-9 w-9";
+  const full = useDeckCardFull(card, count);
   return (
     <span className="inline-flex items-center gap-1">
       <button
@@ -1097,7 +1112,7 @@ function CountStepper({
       <button
         type="button"
         aria-label={`${label}を増やす`}
-        disabled={count >= 12}
+        disabled={full}
         onClick={(e) => {
           e.stopPropagation();
           onChange(count + 1);
@@ -1122,6 +1137,7 @@ function DeckCardTile({
   onCount: ((next: number) => void) | null;
   onOpen: () => void;
 }) {
+  const full = useDeckCardFull(card, count);
   return (
     <div className="relative min-w-0 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]">
       <button
@@ -1162,7 +1178,7 @@ function DeckCardTile({
           <button
             type="button"
             aria-label={`${card.name}を増やす`}
-            disabled={count >= 12}
+            disabled={full}
             onClick={() => onCount(count + 1)}
             className="flex h-9 w-7 items-center justify-center rounded-full bg-[#555555] text-xl font-bold text-white shadow ring-1 ring-white/60 disabled:opacity-30"
           >
@@ -1236,7 +1252,7 @@ function CardTile({
       {/* 「詳細」ボタンは置かない（カード画像を押すと詳細が開く）。デッキ編集中だけ −／＋ を出す。 */}
       {hasStepper && (
         <div className="mt-auto flex items-center justify-center px-2 py-2">
-          <CountStepper compact count={count} onChange={onCount} label={card.name} />
+          <CountStepper card={card} compact count={count} onChange={onCount} label={card.name} />
         </div>
       )}
     </div>
@@ -2210,6 +2226,7 @@ function CardDetailContent({
               <span className="ml-1 text-xs font-bold text-[var(--dim)]">（自動保存）</span>
             </span>
             <CountStepper
+              card={card}
               count={deckCounts.get(card.id) ?? 0}
               onChange={(next) => onCount(card, next)}
               label={card.name}
@@ -2902,7 +2919,7 @@ function BladeHeartCounts({
       <BladeHeartChipRow entries={entries} />
       <div className="mt-3 w-full">
         <p className="text-xs font-black">コストカーブ</p>
-        <div className="mt-1.5 grid w-full grid-cols-6 gap-2 sm:gap-3">
+        <div className="mt-1.5 grid w-full grid-cols-7 gap-1.5 sm:gap-3">
           {stats.costCurve.map((bucket) => (
             <div
               key={bucket.label}
@@ -17826,9 +17843,48 @@ const SOLO_STORAGE_KEY = "loveca-solo-game-v1";
 // 旧版は戻る履歴を localStorage に入れていた。今は IndexedDB に入れるので、古い分は消す。
 const SOLO_HISTORY_KEY = "loveca-solo-history-v1";
 
+/**
+ * そのデッキで始められるか。一人回しは構築条件をすべて満たすもの、
+ * エディターモードはメンバー48・ライブ12がそろっていればよい（エネルギー枚数やポイントは問わない）。
+ */
+function soloDeckUsable(
+  deck: { legal: boolean; memberCount: number; liveCount: number },
+  editor: boolean,
+): boolean {
+  return editor ? deck.memberCount === 48 && deck.liveCount === 12 : deck.legal;
+}
+
+/** エネルギーが1枚も入っていないデッキをエディターで使うときの代わりのエネルギー。 */
+const SUBSTITUTE_ENERGY: Card = {
+  id: -1,
+  cardNumber: "ENERGY",
+  baseNumber: "ENERGY",
+  name: "エネルギー",
+  kind: "エネルギー",
+  rare: "",
+  expansion: "",
+  expansionName: "",
+  color: "",
+  costText: "-",
+  cost: null,
+  blade: null,
+  bladeHeart: "",
+  hearts: [0, 0, 0, 0, 0, 0, 0],
+  heartText: "",
+  text: "",
+  picture: "",
+  groupName: "",
+  unitName: "",
+  liveScore: null,
+  tags: [],
+  refs: [],
+  points: 0,
+};
+
 function buildPlayer(
   deckName: string,
   entries: DeckData["entries"],
+  editor = false,
 ): { player: SoloPlayer; bladeHeartMissing: boolean; energyPadded: number } {
   const main: PlayCard[] = [];
   const energy: PlayCard[] = [];
@@ -17845,6 +17901,9 @@ function buildPlayer(
   }
   if (main.length < 6) {
     throw new Error(`「${deckName}」のメインデッキが${main.length}枚しかありません（初手6枚に足りません）`);
+  }
+  if (energy.length === 0 && editor) {
+    energy.push({ uid: nextUid(), card: SUBSTITUTE_ENERGY });
   }
   if (energy.length === 0) {
     throw new Error(`「${deckName}」にエネルギーカードが入っていません。カードリストでエネルギーを入れてください`);
@@ -19011,9 +19070,11 @@ function SoloPlay({
 
   const startGame = useCallback(async (myId: number, editor = false) => {
     const deck = state.decks.find((d) => d.id === myId);
-    if (!deck || !deck.legal) {
+    if (!deck || !soloDeckUsable(deck, editor)) {
       setNotice(
-        "構築条件を満たしていないデッキは選択できません。",
+        editor
+          ? "メンバー48枚・ライブ12枚がそろっていないデッキは使えません。"
+          : "構築条件を満たしていないデッキは選択できません。",
       );
       return;
     }
@@ -19030,7 +19091,7 @@ function SoloPlay({
         mine.entries.filter((e) => e.card.kind === "ライブ").map((e) => e.card.id),
         "large",
       );
-      const a = buildPlayer(mine.deck.name, mine.entries);
+      const a = buildPlayer(mine.deck.name, mine.entries, editor);
       if (editor) {
         // エディターモード: メインデッキは全部「未配置」（＝山札）から始める。
         const eg = buildEditorGame(myId, a);
@@ -19977,6 +20038,7 @@ function SoloPlay({
       playSelection?.side === g.actor
         ? g.players[g.actor].hand.find((c) => c.uid === playSelection.uid)
         : undefined;
+    if (playing?.card.kind === "ライブ") return "ライブカードはライブセットフェイズで置けます";
     return playing
             ? (() => {
                 const waitEffect = constantEffectsOf(playing.card).find(
@@ -20590,7 +20652,7 @@ function SoloPlay({
           const isPlaying =
             playSelection?.side === side && playSelection.uid === c.uid;
           const canSelectPlay =
-            isActor && g.phase === "normal" && c.card.kind === "メンバー";
+            isActor && g.phase === "normal" && c.card.kind !== "エネルギー";
           return (
             <div
               key={c.uid}
@@ -20634,7 +20696,7 @@ function SoloPlay({
                     : liveSetting && liveTap === `hand-${c.uid}`
                       ? "もう一度"
                       : isPlaying
-                        ? "登場先"
+                        ? c.card.kind === "ライブ" ? "選択中" : "登場先"
                         : undefined
                 }
                 label={`手札の${c.card.name}${
@@ -20644,8 +20706,10 @@ function SoloPlay({
                       ? "をダブルタップでセット"
                       : canSelectPlay
                         ? isPlaying
-                          ? "の登場選択を解除"
-                          : "を選んで登場エリアにタッチ"
+                          ? "の選択を解除"
+                          : c.card.kind === "ライブ"
+                            ? "を選ぶ"
+                            : "を選んで登場エリアにタッチ"
                         : "の操作"
                 }`}
                 onClick={() => {
@@ -24048,8 +24112,10 @@ function SoloPlay({
 
   // デッキ未選択のまま使えるデッキができたら、先頭を選んでおく。
   useEffect(() => {
-    if (myDeckId === null && initialLegalDeckId !== null) setMyDeckId(initialLegalDeckId);
-  }, [myDeckId, initialLegalDeckId]);
+    if (myDeckId !== null) return;
+    const first = state.decks.find((d) => soloDeckUsable(d, editorChecked))?.id ?? null;
+    if (first !== null) setMyDeckId(first);
+  }, [myDeckId, state.decks, editorChecked]);
   // 盤面のお知らせは、読めるだけの時間を置いて自動で閉じる。
   useEffect(() => {
     if (!notice || !game) return;
@@ -24084,9 +24150,11 @@ function SoloPlay({
           </p>
         ) : (
           <div className="lcorner mt-4 space-y-4 border border-[var(--border)] bg-[var(--surface)] p-4">
-            {deckOptions.every((d) => !d.legal) && (
+            {deckOptions.every((d) => !soloDeckUsable(d, editorChecked)) && (
               <p className="text-sm font-bold text-[var(--bad)]">
-                完成したデッキ（メンバー48・ライブ12・エネルギー12）がありません。
+                {editorChecked
+                  ? "メンバー48枚・ライブ12枚がそろったデッキがありません。"
+                  : "完成したデッキ（メンバー48・ライブ12・エネルギー12）がありません。"}
               </p>
             )}
             {(
@@ -24111,15 +24179,19 @@ function SoloPlay({
                       デッキを選んでください
                     </option>
                     {deckOptions.map((d) => (
-                      <option key={d.id} value={d.id} disabled={!d.legal}>
+                      <option key={d.id} value={d.id} disabled={!soloDeckUsable(d, editorChecked)}>
                         {d.name}（メンバー{d.memberCount} / ライブ{d.liveCount} / エネルギー{d.energyCount}）
-                        {d.legal ? "" : "（未完成）"}
+                        {soloDeckUsable(d, editorChecked) ? "" : "（未完成）"}
                       </option>
                     ))}
                   </select>
-                  {summary && !summary.legal && (
+                  {summary && !soloDeckUsable(summary, editorChecked) && (
                     <span className="mt-1 block text-xs font-bold text-[var(--bad)]">
-                      このデッキは構築条件を満たしていないため選択できません。
+                      {editorChecked
+                        ? "メンバー48枚・ライブ12枚がそろっていないため使えません。"
+                        : soloDeckUsable(summary, true)
+                          ? "このデッキは構築条件を満たしていないため、エディターモードでだけ使えます。"
+                          : "このデッキは構築条件を満たしていないため選択できません。"}
                     </span>
                   )}
                 </label>
@@ -24147,7 +24219,7 @@ function SoloPlay({
               disabled={
                 starting ||
                 myDeckId === null ||
-                !summaryOf(myDeckId)?.legal
+                !deckOptions.some((d) => d.id === myDeckId && soloDeckUsable(d, editorChecked))
               }
               onClick={() => {
                 if (myDeckId !== null) void startGame(myDeckId, editorChecked);
@@ -24902,6 +24974,14 @@ export function App() {
     [editingDeck?.entries],
   );
 
+  const deckBaseTotals = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const e of editingDeck?.entries ?? []) {
+      totals.set(e.card.baseNumber, (totals.get(e.card.baseNumber) ?? 0) + e.count);
+    }
+    return totals;
+  }, [editingDeck?.entries]);
+
   const showToast = useCallback(
     (message: string, kind: Toast["kind"] = "success", actionLabel?: string) => {
       if (toastTimerRef.current !== undefined) clearTimeout(toastTimerRef.current);
@@ -25422,21 +25502,13 @@ export function App() {
       const currentCount = existing?.count ?? 0;
       if (next === currentCount) return true;
       if (next > currentCount) {
-        if (next > 12) {
-          showToast(`「${card.name}」は同じカード12枚までです。追加できませんでした。`, "error");
-          return false;
-        }
+        // 上限を超える追加は、注意を出さずに受け付けない（＋ボタンも押せない）。
+        if (next > 12) return false;
         if (card.kind !== "エネルギー") {
           const baseTotal = current.entries
             .filter((e) => e.card.baseNumber === card.baseNumber)
             .reduce((sum, e) => sum + e.count, 0);
-          if (baseTotal + (next - currentCount) > 4) {
-            showToast(
-              `「${card.name}」は同一カードナンバー4枚までです（現在${baseTotal}枚）。追加できませんでした。`,
-              "error",
-            );
-            return false;
-          }
+          if (baseTotal + (next - currentCount) > 4) return false;
         }
       }
       const entries = sortDeckEntries(
@@ -25819,6 +25891,7 @@ export function App() {
   }
 
   return (
+    <DeckBaseTotalsContext value={deckBaseTotals}>
     <div
       id="page-top"
       className="min-h-screen w-full max-w-full overflow-x-clip bg-[var(--bg)] text-[var(--text)]"
@@ -25881,6 +25954,7 @@ export function App() {
 
       {overlays}
     </div>
+    </DeckBaseTotalsContext>
   );
 }
 
@@ -25971,5 +26045,6 @@ export const soloEngineForTest = {
   editorOddsOf,
   editorUncountedNames,
   buildEditorGame,
+  soloDeckUsable,
   buildPlayer,
 };

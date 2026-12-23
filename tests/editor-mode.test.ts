@@ -199,3 +199,24 @@ describe("計算に入らない効果の判定", () => {
     expect(names).toContain(onCheer.name);
   });
 });
+
+describe("エディターモードで使えるデッキ", () => {
+  const deck = { legal: false, memberCount: 48, liveCount: 12 };
+  test("メンバー48・ライブ12なら、エネルギー不足やポイント超過でも使える（一人回しは不可）", () => {
+    expect(engine.soloDeckUsable(deck, true)).toBe(true);
+    expect(engine.soloDeckUsable(deck, false)).toBe(false);
+  });
+  test("メンバーかライブの枚数が違うデッキは使えない", () => {
+    expect(engine.soloDeckUsable({ ...deck, memberCount: 47 }, true)).toBe(false);
+    expect(engine.soloDeckUsable({ ...deck, liveCount: 13 }, true)).toBe(false);
+  });
+  test("エネルギー0枚でも12枚分を使って始められる（一人回しではエラー）", () => {
+    const entries = entriesOf([[makeCard(), 48], [makeCard({ kind: "ライブ" }), 12]]) as never;
+    const built = engine.buildPlayer("テスト", entries, true);
+    expect(built.player.energyDeck.length).toBe(12);
+    const g = engine.buildEditorGame(1, built);
+    engine.editorSetEnergy(g, 5, 2);
+    expect(g.players[0].energy.length).toBe(5);
+    expect(() => engine.buildPlayer("テスト", entries)).toThrow();
+  });
+});

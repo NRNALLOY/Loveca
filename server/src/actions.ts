@@ -1109,12 +1109,13 @@ count: number;
 }
 
 const COST_BUCKETS: Array<{ label: string; test: (cost: number) => boolean}> = [
-{ label: "2", test: (c) => c <= 2},
-{ label: "4-5", test: (c) => c >= 4 && c <= 5},
-{ label: "7", test: (c) => c >= 6 && c <= 7},
-{ label: "9-10", test: (c) => c >= 8 && c <= 10},
-{ label: "11-13", test: (c) => c >= 11 && c <= 13},
-{ label: "15+", test: (c) => c >= 15},
+{ label: "0-3", test: (c) => c <= 3},
+{ label: "4", test: (c) => c === 4},
+{ label: "5-8", test: (c) => c >= 5 && c <= 8},
+{ label: "9", test: (c) => c === 9},
+{ label: "10-11", test: (c) => c >= 10 && c <= 11},
+{ label: "12-15", test: (c) => c >= 12 && c <= 15},
+{ label: "16+", test: (c) => c >= 16},
 ];
 
 function analyze(entries: DeckEntry[]) {
