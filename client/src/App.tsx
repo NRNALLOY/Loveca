@@ -3990,6 +3990,110 @@ function downloadDeckImage(blob: Blob, fileName: string) {
 }
 
 /**
+ * 作ったデッキ画像をアプリの中でそのまま見せる画面。
+ * iPhoneのホーム画面アプリではダウンロードすると別のファイル画面へ飛ぶため、
+ * スマホの保存は共有メニュー（「画像を保存」）、パソコンはダウンロードにする。
+ */
+function DeckImageViewer({
+  blob,
+  fileName,
+  onClose,
+}: {
+  blob: Blob;
+  fileName: string;
+  onClose: () => void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [zoomed, setZoomed] = useState(false);
+  const [error, setError] = useState("");
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const file = useMemo(() => new File([blob], fileName, { type: "image/png" }), [blob, fileName]);
+  const useShare =
+    window.matchMedia("(pointer: coarse)").matches &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [file] });
+
+  useEffect(() => {
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+
+  useEffect(() => {
+    closeRef.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const save = async () => {
+    setError("");
+    if (!useShare) {
+      downloadDeckImage(blob, fileName);
+      return;
+    }
+    try {
+      await navigator.share({ files: [file] });
+    } catch (e) {
+      // 共有メニューを自分で閉じただけのときは何も出さない。
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      setError("保存メニューを開けませんでした。画像を長押しして保存してください。");
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg)]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="作成したデッキ画像"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+0.625rem)]">
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          className="min-h-11 rounded-full border border-[var(--border)] bg-[var(--surface)] px-4 text-sm font-black"
+        >
+          ✕ 閉じる
+        </button>
+        <button
+          type="button"
+          onClick={() => void save()}
+          className="min-h-11 rounded-xl bg-[var(--accent)] px-5 text-sm font-black text-[var(--on-accent)]"
+        >
+          画像を保存
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="shrink-0 px-4 py-2 text-sm font-bold text-[var(--bad)]">
+          {error}
+        </p>
+      )}
+      <div className="flex min-h-0 flex-1 overflow-auto overscroll-contain p-2">
+        {url && (
+          <img
+            src={url}
+            alt="デッキ画像（押すと拡大・縮小）"
+            onClick={() => setZoomed((z) => !z)}
+            className={
+              zoomed
+                ? "m-auto w-[1200px] shrink-0 cursor-zoom-out"
+                : "m-auto max-h-full max-w-full cursor-zoom-in object-contain"
+            }
+            // theme.css の「img は最大100%」がクラスより優先されるため、ここで指定する。
+            style={zoomed ? { maxWidth: "none" } : undefined}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * デッキ内容ポップアップの共通表示。
  * view = マイデッキのデッキ内容確認（編集ボタン付き、枚数変更なし）
  * edit = 編集中デッキ（枚数・メモは自動保存、デッキコード発行可）
@@ -4071,7 +4175,10 @@ function DeckPopupContent({
   const canPublish = true;
   const [imageBusy, setImageBusy] = useState(false);
 
-  // デッキ1件分の画像（PNG）を作ってダウンロードする。
+  const [deckImage, setDeckImage] = useState<{ blob: Blob; fileName: string } | null>(null);
+  const closeDeckImage = useCallback(() => setDeckImage(null), []);
+
+  // デッキ1件分の画像（PNG）を作り、アプリの中で表示する。
   const exportDeckImage = async () => {
     setImageBusy(true);
     setNotice("");
@@ -4079,7 +4186,7 @@ function DeckPopupContent({
       await onBeforePublish?.();
       const blob = await renderDeckImage(deckName, deckCode, entries);
       const safeName = deckName.replace(/[\\/:*?"<>|]/g, "_") || "deck";
-      downloadDeckImage(blob, `${safeName}.png`);
+      setDeckImage({ blob, fileName: `${safeName}.png` });
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "画像の作成に失敗しました");
     } finally {
@@ -4408,6 +4515,13 @@ function DeckPopupContent({
           </div>
         </div>
       </div>
+      {deckImage && (
+        <DeckImageViewer
+          blob={deckImage.blob}
+          fileName={deckImage.fileName}
+          onClose={closeDeckImage}
+        />
+      )}
     </div>
   );
 }
