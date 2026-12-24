@@ -18830,6 +18830,12 @@ interface CheerRun {
   success: boolean;
   /** めくったカード（追加のエールも含む）。 */
   cheered: PlayCard[];
+  /** 最初のエールでめくった枚数。 */
+  firstCount: number;
+  /** 効果で控え室に送ったエールのカード（順番どおり）。 */
+  sent: PlayCard[];
+  /** 追加・やり直しのエールでめくったカード。 */
+  added: PlayCard[];
   owned: { hearts: number[]; all: number };
   required: number[];
   short: HeartShort;
@@ -18888,7 +18894,17 @@ function discardsAllCheer(step: EffectStep): boolean {
 }
 
 /** 選択肢のある効果を、成功しやすい方を選んで最後まで処理する。 */
-function editorAutoResolve(sim: SoloGame): string[] {
+function editorAutoResolve(sim: SoloGame, moved: { sent: PlayCard[]; added: PlayCard[] }): string[] {
+  // 1手ごとに、エールの置き場から出たカード（控え室へ）と増えたカード（追加エール）を記録する。
+  const step = (sel?: ResolutionSelection) => {
+    const p0 = sim.players[0];
+    const before = [...p0.cheer];
+    advanceResolution(sim, sel);
+    const had = new Set(before.map((c) => c.uid));
+    const now = new Set(p0.cheer.map((c) => c.uid));
+    moved.sent.push(...before.filter((c) => !now.has(c.uid)));
+    moved.added.push(...p0.cheer.filter((c) => !had.has(c.uid)));
+  };
   const unsupported: string[] = [];
   const note = (card: Card | undefined) => {
     if (card && !unsupported.includes(card.name)) unsupported.push(card.name);
@@ -18912,7 +18928,7 @@ function editorAutoResolve(sim: SoloGame): string[] {
       if (res) {
         const prompt = getCurrentPrompt(sim);
         if (!prompt) {
-          advanceResolution(sim);
+          step();
           continue;
         }
         const sel: ResolutionSelection = {};
@@ -18981,7 +18997,7 @@ function editorAutoResolve(sim: SoloGame): string[] {
             sim.activeResolution = null;
             continue;
         }
-        advanceResolution(sim, sel);
+        step(sel);
       } else {
         // 追加エールなどを先に処理し、エールをやり直す効果は最後に回す（足りたらやり直さずに済む）。
         const list = pendingList(sim);
@@ -19013,10 +19029,12 @@ function editorRunCheerOnce(base: SoloGame): CheerRun {
   const { drawIcons } = doCheer(sim, 0);
   if (drawIcons > 0) drawCards(sim, 0, drawIcons, "ドローアイコン");
   const cheerLogEnd = sim.log.length;
+  const firstCount = p.cheer.length;
+  const moved = { sent: [] as PlayCard[], added: [] as PlayCard[] };
   let unsupported: string[] = [];
   if (sim.perfStep === "cheer") {
     fireAutoEvent(sim, { type: "cheer", side: 0 });
-    unsupported = editorAutoResolve(sim);
+    unsupported = editorAutoResolve(sim, moved);
   }
   const owned = ownedHeartsOf(sim, 0);
   const required = requiredHeartsOf(sim, 0);
@@ -19026,6 +19044,8 @@ function editorRunCheerOnce(base: SoloGame): CheerRun {
     score: check.success ? liveScoreOf(sim, 0) : null,
     success: check.success,
     cheered: [...p.cheer],
+    firstCount,
+    ...moved,
     owned,
     required,
     short: heartShortOf(owned, required),
@@ -24983,6 +25003,13 @@ function SoloPlay({
             )}
           </p>
           <p className="mt-2 text-xs font-black">めくったカード {run.cheered.length}枚</p>
+          {(run.sent.length > 0 || run.added.length > 0) && (
+            <p className="mt-0.5 text-xs text-[var(--dim)]">
+              最初{run.firstCount}枚
+              {run.sent.length > 0 && ` − 控え室へ${run.sent.length}枚`}
+              {run.added.length > 0 && ` ＋ 追加${run.added.length}枚`} ＝ {run.cheered.length}枚
+            </p>
+          )}
           <div className="mt-1 flex flex-wrap gap-1.5" aria-label="めくったカード">
             {run.cheered.map((c, i) => (
               <div key={`${c.uid}-${i}`} className="relative h-[100px] w-[72px] shrink-0 [container-type:size]">
@@ -24990,13 +25017,32 @@ function SoloPlay({
                   fill
                   card={c.card}
                   label={`${i + 1}枚目 ${c.card.name}`}
-                  badge={`${i + 1}`}
+                  badge={run.added.some((x) => x.uid === c.uid) ? "追加" : `${i + 1}`}
                   onClick={() => setInspectCardId(c.card.id)}
                   onLongPress={() => onOpenCard(c.card.id)}
                 />
               </div>
             ))}
           </div>
+          {run.sent.length > 0 && (
+            <>
+              <p className="mt-3 text-xs font-black">効果で控え室へ送ったカード {run.sent.length}枚</p>
+              <div className="mt-1 flex flex-wrap gap-1.5" aria-label="効果で控え室へ送ったカード">
+                {run.sent.map((c, i) => (
+                  <div key={`${c.uid}-${i}`} className="relative h-[100px] w-[72px] shrink-0 [container-type:size]">
+                    <SoloCardTile
+                      fill
+                      card={c.card}
+                      label={`控え室へ送った${c.card.name}`}
+                      badge={c.card.cost !== null ? `コスト${c.card.cost}` : undefined}
+                      onClick={() => setInspectCardId(c.card.id)}
+                      onLongPress={() => onOpenCard(c.card.id)}
+                    />
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
           <div className="mt-3 border border-[var(--border)] bg-white p-2">
             <table className="w-full border-collapse text-center font-orb text-xs" aria-label="エール後のハート">
               <thead>
