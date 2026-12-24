@@ -138,3 +138,27 @@ describe("keyword search: other fields keep working", () => {
     expect(cardMatchesKeyword(mia, "  ")).toBe(true);
   });
 });
+
+describe("keyword search: 空白入りの名前", () => {
+  const you = target({ name: "渡辺 曜", groupName: "Aqours", unitName: "CYaRon！" });
+
+  test("「渡辺 曜」は、空白なし・半角空白・全角空白のどれでも見つかる", () => {
+    for (const keyword of ["渡辺曜", "渡辺 曜", "渡辺　曜"]) {
+      expect(cardMatchesKeyword(you, keyword)).toBe(true);
+    }
+  });
+
+  test("空白なしの名前は、空白を入れて検索しても見つかる", () => {
+    expect(cardMatchesKeyword(target({ name: "高海千歌" }), "高海 千歌")).toBe(true);
+  });
+
+  test("効果文の中の名前・英語の曲名も、空白なしで見つかる", () => {
+    expect(cardMatchesKeyword(target({ text: "「渡辺 曜」がいる場合" }), "渡辺曜")).toBe(true);
+    expect(cardMatchesKeyword(target({ name: "Snow halation" }), "snowhalation")).toBe(true);
+  });
+
+  test("別々の項目がつながって、無関係なカードに一致することはない", () => {
+    expect(cardMatchesKeyword(you, "曜aqours")).toBe(false);
+    expect(cardMatchesKeyword(you, "曜cyaron")).toBe(false);
+  });
+});

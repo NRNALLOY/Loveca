@@ -205,7 +205,13 @@ export function keywordHaystack(target: KeywordSearchTarget): string {
   return (
     `${target.name} ${target.cardNumber} ${target.text} ${target.groupName} ${target.unitName} ` +
     `${target.tags.join(" ")} ${target.bladeHeart} ${heartWords} ` +
-    `${target.liveScore !== null ? `スコア${target.liveScore}` : ""}`
+    `${target.liveScore !== null ? `スコア${target.liveScore}` : ""} ` +
+    // 「渡辺 曜」のような空白入りの名前を「渡辺曜」でも見つけられるよう、
+    // 空白を詰めた形も加える（項目どうしはつながないので、無関係な一致は増えない）。
+    [target.name, target.text, target.unitName]
+      .filter((field) => /[ \u3000]/.test(field))
+      .map((field) => field.replace(/[ \u3000]+/g, ""))
+      .join(" ")
   ).toLowerCase();
 }
 
