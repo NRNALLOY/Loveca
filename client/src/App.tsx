@@ -24036,18 +24036,19 @@ function SoloPlay({
     );
   };
 
-  /** 山札に残っているブレードハートの内訳（0のものは出さない）。PCは吹き出し、スマホは山札一覧の上に出す。 */
-  const editorDeckHearts = (g: SoloGame, inline = false) => {
-    const deck = g.players[0].deck;
-    const chips = countBladeHeartChips(deck.map((c) => ({ card: c.card, count: 1 }))).filter((c) => c.count > 0);
+  /** 山札・控え室にあるブレードハートの内訳（0のものは出さない）。PCは吹き出し、スマホは一覧の上に出す。 */
+  const editorPileHearts = (g: SoloGame, pile: "deck" | "waiting", inline = false) => {
+    const cards = g.players[0][pile];
+    const name = pile === "deck" ? "山札" : "控え室";
+    const chips = countBladeHeartChips(cards.map((c) => ({ card: c.card, count: 1 }))).filter((c) => c.count > 0);
     return (
       <section
         role={inline ? undefined : "tooltip"}
-        aria-label={`山札${deck.length}枚のブレードハート内訳`}
+        aria-label={`${name}${cards.length}枚のブレードハート内訳`}
         className={`border border-[var(--cyan)] bg-white p-3 ${inline ? "mb-2" : "shadow-lg"}`}
       >
         <p className="text-xs font-black leading-none">
-          山札のブレードハート <span className="font-orb text-[var(--dim)]">{deck.length}枚</span>
+          {name}のブレードハート <span className="font-orb text-[var(--dim)]">{cards.length}枚</span>
         </p>
         <ul className="mt-2 grid grid-cols-3 gap-x-2 gap-y-1.5">
           {chips.map((chip) => {
@@ -24060,7 +24061,7 @@ function SoloPlay({
             );
           })}
         </ul>
-        {chips.length === 0 && <p className="mt-2 text-xs text-[var(--dim)]">山札は空です</p>}
+        {chips.length === 0 && <p className="mt-2 text-xs text-[var(--dim)]">{name}は空です</p>}
       </section>
     );
   };
@@ -24632,12 +24633,17 @@ function SoloPlay({
             {editorProbaPanel(g, false)}
             {editorStatsPanel(g)}
             <div className="relative mt-auto flex shrink-0 items-end justify-center gap-4 pb-1">
-              {/* 山札にカーソルを置いている間だけ、ブレードハートの内訳を真上に出す。 */}
-              <div className="peer flex">{deckButton(true)}</div>
-              <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-2 hidden peer-hover:block peer-has-[:focus-visible]:block">
-                {editorDeckHearts(g)}
+              {/* 山札・控え室にカーソルを置いている間だけ、ブレードハートの内訳を真上に出す。 */}
+              <div className="peer/deck flex">{deckButton(true)}</div>
+              <div className="peer/waiting flex">
+                {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, true)}
               </div>
-              {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, true)}
+              <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-2 hidden peer-hover/deck:block peer-has-[:focus-visible]/deck:block">
+                {editorPileHearts(g, "deck")}
+              </div>
+              <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-2 hidden peer-hover/waiting:block peer-has-[:focus-visible]/waiting:block">
+                {editorPileHearts(g, "waiting")}
+              </div>
             </div>
           </div>
           <div className="flex min-h-0 min-w-0 flex-col">
@@ -25224,7 +25230,7 @@ function SoloPlay({
       };
       return sheetFrame(`山札 残り${p.deck.length}枚`, () => setEdDeckOpen(false), (
         <>
-          {!wideScreen && editorDeckHearts(g, true)}
+          {!wideScreen && editorPileHearts(g, "deck", true)}
           <div className="mt-1 flex flex-wrap items-center gap-2 border border-[var(--border)] bg-white p-2">
             {editorStepper("上から", Math.min(edMillCount, Math.max(1, p.deck.length)), setEdMillCount, 1, Math.max(1, p.deck.length), true)}
             <span className="text-sm font-black">枚を</span>
@@ -25288,6 +25294,7 @@ function SoloPlay({
       const picks = edWaitingPicks.filter((u) => p.waiting.some((c) => c.uid === u));
       return sheetFrame(`控え室 ${p.waiting.length}枚`, () => setEdWaitingOpen(false), (
         <>
+          {!wideScreen && editorPileHearts(g, "waiting", true)}
           <p className="mt-1 text-xs text-[var(--dim)]">戻す・置き直すカードを選んでください</p>
           <SoloCardPager
             label="控え室のカード"
