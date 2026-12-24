@@ -18880,6 +18880,13 @@ function cheerCostDivOf(steps: EffectStep[]): { divisor: number; cap: number } |
   return null;
 }
 
+/** エールで公開したカードをすべて控え室に置く処理（エールのやり直し）を含むか。 */
+function discardsAllCheer(step: EffectStep): boolean {
+  if (step.type === "discardAllCheer") return true;
+  if (step.type === "optional" || step.type === "conditional") return step.steps.some(discardsAllCheer);
+  return false;
+}
+
 /** 選択肢のある効果を、成功しやすい方を選んで最後まで処理する。 */
 function editorAutoResolve(sim: SoloGame): string[] {
   const unsupported: string[] = [];
@@ -18914,7 +18921,8 @@ function editorAutoResolve(sim: SoloGame): string[] {
             sel.yes = prompt.canPay;
             break;
           case "optional":
-            sel.yes = true;
+            // エールのやり直しは、いまのエールで失敗しているときだけ行う（成功していればそのまま）。
+            sel.yes = !discardsAllCheer(prompt.step) || !checkLives(sim, 0).success;
             break;
           case "choice": {
             const i = prompt.options.findIndex((o) => o.supported);
@@ -18975,7 +18983,9 @@ function editorAutoResolve(sim: SoloGame): string[] {
         }
         advanceResolution(sim, sel);
       } else {
-        const next = pendingList(sim)[0];
+        // 追加エールなどを先に処理し、エールをやり直す効果は最後に回す（足りたらやり直さずに済む）。
+        const list = pendingList(sim);
+        const next = list.find((x) => !parsedAbilities(x.sourceCard)[x.abilityIndex]?.steps.some(discardsAllCheer)) ?? list[0];
         if (!next) break;
         startResolution(sim, next);
       }
