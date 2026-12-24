@@ -18789,13 +18789,16 @@ function abilityDependsOnCheer(ability: ParsedAbility): boolean {
   return true;
 }
 
-/** ステージ・メンバーの下・ライブカード置き場にある、エールで結果が変わる効果のカード名。 */
+/**
+ * ステージ・ライブカード置き場にある、エールで結果が変わる効果のカード名。
+ * メンバーの下に置いたカードは自分の効果を使えないので数えない。
+ */
 function editorCheerEffectNames(g: SoloGame): string[] {
   const p = g.players[0];
   const cards: Card[] = [];
   for (const m of p.stage) {
     if (!m) continue;
-    cards.push(m.card, ...(m.underCards ?? []).map((c) => c.card));
+    cards.push(m.card);
   }
   for (const s of p.liveZone) cards.push(s.card);
   const names: string[] = [];
@@ -24972,7 +24975,7 @@ function SoloPlay({
                 </tr>
               </tbody>
             </table>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <button
                 type="button"
                 aria-pressed={member.wait}

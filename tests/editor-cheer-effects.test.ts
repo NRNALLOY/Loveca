@@ -40,4 +40,28 @@ describe("エールで結果が変わる効果", () => {
     }
     expect(triggered).toBeGreaterThan(0);
   });
+
+  test("下に仕込んだカードのエール効果は数えず、渡辺 曜（下にカードがあるメンバーにブレード）は反映される", () => {
+    const built = engine.buildPlayer("テスト", entries as never);
+    const g = engine.buildEditorGame(1, built);
+    const p = g.players[0];
+    const uid = (base: string) => {
+      const c = p.deck.find((x) => x.card.baseNumber === base);
+      if (!c) throw new Error(`card not found: ${base}`);
+      return c.uid;
+    };
+    engine.editorPlace(g, uid("PL!S-bp7-005"), { kind: "stage", area: 1 });
+    engine.editorPlace(g, uid("PL!S-bp3-006"), { kind: "stage", area: 0 });
+    engine.editorPlace(g, uid("PL!S-bp3-024"), { kind: "liveZone" });
+    const before = engine.editorOddsOf(g);
+    engine.editorPlace(g, uid("PL!S-bp2-003"), { kind: "under", area: 0 });
+    const after = engine.editorOddsOf(g);
+    expect(after.blades).toBe(before.blades + 1);
+    expect(after.cheerEffects).toEqual(before.cheerEffects);
+    // 2枚目を同じメンバーに仕込んでも増えない。別のメンバー（曜自身）に仕込むともう1つ増える。
+    engine.editorPlace(g, uid("PL!S-bp2-009"), { kind: "under", area: 0 });
+    expect(engine.editorOddsOf(g).blades).toBe(before.blades + 1);
+    engine.editorPlace(g, uid("PL!S-bp7-006"), { kind: "under", area: 1 });
+    expect(engine.editorOddsOf(g).blades).toBe(before.blades + 2);
+  });
 });
