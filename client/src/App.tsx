@@ -18866,6 +18866,20 @@ function editorSimBase(g: SoloGame): SoloGame {
   return sim;
 }
 
+/** 「控え室に置いたエールのカードのコストNにつき、追加で1枚エール」の N と上限（無ければ null）。 */
+function cheerCostDivOf(steps: EffectStep[]): { divisor: number; cap: number } | null {
+  for (const step of steps) {
+    if (step.type === "conditional") {
+      const inner = cheerCostDivOf(step.steps);
+      if (inner) return inner;
+    }
+    if (step.type === "cheerExtra" && typeof step.count !== "number" && step.count.kind === "discardedCheerCostDiv") {
+      return { divisor: step.count.divisor, cap: step.cap ?? Number.POSITIVE_INFINITY };
+    }
+  }
+  return null;
+}
+
 /** 選択肢のある効果を、成功しやすい方を選んで最後まで処理する。 */
 function editorAutoResolve(sim: SoloGame): string[] {
   const unsupported: string[] = [];
@@ -18919,6 +18933,19 @@ function editorAutoResolve(sim: SoloGame): string[] {
             const pick = prompt.candidates
               .filter((c) => c.selectable)
               .sort((a, b) => heartsOf(a.uid) - heartsOf(b.uid));
+            // MIRAI TICKET: 置いたカードのコストで追加のエール枚数が決まるので、いちばん多くなる1枚を選ぶ。
+            // 同じ枚数なら先にめくれたカード。どれを置いても0枚なら置かない。
+            const byCost = prompt.step.type === "discardCheerCards" && prompt.max === 1 ? cheerCostDivOf(res.steps) : null;
+            if (byCost) {
+              const extraOf = (cost: number | null) =>
+                Math.min(byCost.cap, Math.floor((cost ?? 0) / byCost.divisor));
+              const best = pick.reduce<(typeof pick)[number] | null>(
+                (cur, c) => (extraOf(c.card.cost) > (cur ? extraOf(cur.card.cost) : 0) ? c : cur),
+                null,
+              );
+              sel.uids = best ? [best.uid] : [];
+              break;
+            }
             sel.uids = pick.slice(0, Math.min(prompt.max, pick.length)).map((c) => c.uid);
             break;
           }
