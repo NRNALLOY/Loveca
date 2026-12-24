@@ -141,33 +141,67 @@ describe("エディターモード", () => {
     expect(engine.editorOddsOf(g).chance!).toBeGreaterThan(base);
   });
 
-  test("ライブ開始 → 1回やってみる → 盤面の編集に戻る", () => {
-    const { g, member, live } = newEditor();
-    expect(() => engine.editorStartLive(g)).toThrow();
-    engine.editorPlace(g, uidOf(g, member), { kind: "stage", area: 1 });
-    engine.editorPlace(g, uidOf(g, live), { kind: "liveZone" });
-    engine.editorStartLive(g);
-    expect(g.editor?.stage).toBe("live");
-    expect(engine.editorReadyForCheer(g)).toBe(true);
-    const beforeTrial = engine.editorOddsOf(g).chance;
-    engine.editorTrial(g);
-    expect(g.players[0].cheer.length).toBe(2);
-    expect(["success", "fail"]).toContain(g.players[0].perfResult ?? "");
-    // 結果を表示中も、エール前の成功率を出し続ける（失敗でライブが控え室へ行っても）
-    expect(engine.editorOddsOf(g).chance).toBe(beforeTrial);
-    // もう1回: エールの前からやり直す
-    engine.editorTrial(g);
-    expect(g.players[0].cheer.length).toBe(2);
-    engine.editorCloseTrial(g);
-    expect(g.players[0].cheer.length).toBe(0);
-    expect(g.editor?.trial).toBe(false);
-    engine.editorBackToSetup(g);
-    expect(g.editor?.stage).toBe("setup");
-    expect(g.players[0].stage[1]?.card.id).toBe(member.id);
-    expect(g.players[0].deck.length).toBe(58);
+  test("複数のカードをまとめて置ける（ステージは空いている枠へ順に）", () => {
+    const { g, member, blank } = newEditor();
+    const ms = g.players[0].deck.filter((c) => c.card.id === member.id).slice(0, 3).map((c) => c.uid);
+    engine.editorPlaceMany(g, ms, { kind: "stage", area: 1 });
+    expect(g.players[0].stage.map((m) => m?.uid)).toEqual([ms[1], ms[0], ms[2]]);
+    const blanks = g.players[0].deck.filter((c) => c.card.id === blank.id).slice(0, 4).map((c) => c.uid);
+    engine.editorPlaceMany(g, blanks, { kind: "waiting" });
+    expect(g.players[0].waiting.length).toBe(4);
+    // 空き枠が足りないときは何も動かさない
+    const more = g.players[0].deck.filter((c) => c.card.id === blank.id).slice(0, 2).map((c) => c.uid);
+    expect(() => engine.editorPlaceMany(g, more, { kind: "stage", area: 0 })).toThrow();
   });
 
-  test("エールで結果が変わる効果のカードは「計算に入っていません」に出る", () => {
+  test("メンバーのハート・ブレード、ライブの必要ハートを変えると成功率が変わる", () => {
+    const { g, member, live } = newEditor();
+    engine.editorPlace(g, uidOf(g, member), { kind: "stage", area: 1 });
+    const liveUid = uidOf(g, live);
+    engine.editorPlace(g, liveUid, { kind: "liveZone" });
+    const base = engine.editorOddsOf(g).chance!;
+    engine.editorSetMemberBonus(g, 1, 2, 1); // 赤ハート＋1
+    expect(engine.ownedHeartsOf(g, 0).hearts[2]).toBe(1);
+    const withHeart = engine.editorOddsOf(g).chance!;
+    expect(withHeart).toBeGreaterThan(base);
+    engine.editorSetMemberBonus(g, 1, "blade", 2);
+    expect(engine.bladeTotalOf(g, 0)).toBe(4);
+    engine.editorSetLiveRequired(g, liveUid, 2, 1); // 必要ハート 赤2 → 赤1
+    expect(engine.editorOddsOf(g).chance).toBe(1);
+    engine.editorResetStats(g, liveUid);
+    expect(g.players[0].liveZone[0]?.requiredSet).toBeNull();
+  });
+
+  test("1回やってみる・1000回シミュレーションは盤面を変えず、確率は正確な計算に近い", () => {
+    const { g, member, live } = newEditor();
+    engine.editorPlace(g, uidOf(g, member), { kind: "stage", area: 1 });
+    engine.editorPlace(g, uidOf(g, live), { kind: "liveZone" });
+    const deckBefore = g.players[0].deck.map((c) => c.uid).join(",");
+    const run = engine.editorRunCheerOnce(engine.editorSimBase(g));
+    expect(run.cheered.length).toBe(2);
+    expect(g.players[0].deck.map((c) => c.uid).join(",")).toBe(deckBefore);
+    expect(g.players[0].cheer.length).toBe(0);
+    const exact = engine.editorOddsOf(g).chance!;
+    const sum = engine.editorSimulate(g, 1000);
+    expect(sum.runs).toBe(1000);
+    expect(Math.abs(sum.successes / 1000 - exact)).toBeLessThan(0.06);
+    // 失敗はすべて赤不足
+    expect(sum.colorFails[2]).toBe(1000 - sum.successes);
+  });
+
+  test("以前の版で「ライブ開始」後に保存した盤面は、盤面づくりの状態に戻して読み込む", () => {
+    const { g, member } = newEditor();
+    engine.editorPlace(g, uidOf(g, member), { kind: "stage", area: 0 });
+    const old = structuredClone(g);
+    const saved = structuredClone(g);
+    saved.editor = { stage: "live", fixedTop: 0, setupBase: old };
+    saved.players[0].stage = [null, null, null];
+    const migrated = engine.editorMigrateSaved(saved)!;
+    expect(migrated.editor?.stage).toBe("setup");
+    expect(migrated.players[0].stage[0]?.uid).toBe(g.players[0].stage[0]?.uid);
+  });
+
+  test("エールで結果が変わる効果のカードを見つける", () => {
     const { g, live } = newEditor();
     const cheerMember = makeCard({
       blade: 1,
@@ -177,11 +211,11 @@ describe("エディターモード", () => {
     p.deck.push({ uid: 999999, card: cheerMember });
     engine.editorPlace(g, 999999, { kind: "stage", area: 0 });
     engine.editorPlace(g, uidOf(g, live), { kind: "liveZone" });
-    expect(engine.editorUncountedNames(g)).toContain(cheerMember.name);
+    expect(engine.editorCheerEffectNames(g)).toContain(cheerMember.name);
   });
 });
 
-describe("計算に入らない効果の判定", () => {
+describe("エールで結果が変わる効果の判定", () => {
   test("ライブ成功時のスコアだけの付与は対象外、エールした時の自動能力は対象", () => {
     const { g } = newEditor();
     const scoreOnly = makeCard({
@@ -194,7 +228,7 @@ describe("計算に入らない効果の判定", () => {
     p.deck.push({ uid: 888001, card: scoreOnly }, { uid: 888002, card: onCheer });
     engine.editorPlace(g, 888001, { kind: "stage", area: 0 });
     engine.editorPlace(g, 888002, { kind: "stage", area: 1 });
-    const names = engine.editorUncountedNames(g);
+    const names = engine.editorCheerEffectNames(g);
     expect(names).not.toContain(scoreOnly.name);
     expect(names).toContain(onCheer.name);
   });
