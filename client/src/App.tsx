@@ -23999,15 +23999,15 @@ function SoloPlay({
     );
   };
 
-  /** 山札に残っているブレードハートの内訳（0のものは出さない）。 */
-  const editorDeckHearts = (g: SoloGame) => {
+  /** 山札に残っているブレードハートの内訳（0のものは出さない）。PCは吹き出し、スマホは山札一覧の上に出す。 */
+  const editorDeckHearts = (g: SoloGame, inline = false) => {
     const deck = g.players[0].deck;
     const chips = countBladeHeartChips(deck.map((c) => ({ card: c.card, count: 1 }))).filter((c) => c.count > 0);
     return (
       <section
-        role="tooltip"
+        role={inline ? undefined : "tooltip"}
         aria-label={`山札${deck.length}枚のブレードハート内訳`}
-        className="border border-[var(--cyan)] bg-white p-3 shadow-lg"
+        className={`border border-[var(--cyan)] bg-white p-3 ${inline ? "mb-2" : "shadow-lg"}`}
       >
         <p className="text-xs font-black leading-none">
           山札のブレードハート <span className="font-orb text-[var(--dim)]">{deck.length}枚</span>
@@ -25187,6 +25187,7 @@ function SoloPlay({
       };
       return sheetFrame(`山札 残り${p.deck.length}枚`, () => setEdDeckOpen(false), (
         <>
+          {!wideScreen && editorDeckHearts(g, true)}
           <div className="mt-1 flex flex-wrap items-center gap-2 border border-[var(--border)] bg-white p-2">
             {editorStepper("上から", Math.min(edMillCount, Math.max(1, p.deck.length)), setEdMillCount, 1, Math.max(1, p.deck.length), true)}
             <span className="text-sm font-black">枚を</span>
