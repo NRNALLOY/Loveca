@@ -1306,6 +1306,9 @@ const inputClass =
 // カードリスト
 // ---------------------------------------------------------------------------
 
+/** カードリストの上に固定される検索欄の高さ（px）。 */
+const SEARCH_BAR_HEIGHT = 60;
+
 /** ページの上へ戻るボタン。下へ進んだときだけ出す。 */
 function ScrollTopButton() {
   const [shown, setShown] = useState(false);
@@ -1384,6 +1387,17 @@ function Catalog({
   // 詳しい絞り込み: PCは最初から開き、スマホは閉じてカードをすぐ見せる。
   const [filterOpen, setFilterOpen] = useState(() => window.matchMedia(WIDE_QUERY).matches);
   const searchTopRef = useRef<HTMLDivElement | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  // 検索語を変えたとき、一覧の途中まで下がっていたら一覧の先頭にそろえる。
+  // （件数が減ってページが縮み、画面が勝手に飛ぶのを防ぐ。検索欄の位置は変わらない）
+  const changeKeyword = (next: string) => {
+    setKeyword(next);
+    const scroller = getPageScroller();
+    const results = resultsRef.current;
+    if (!scroller || !results) return;
+    const top = scroller.scrollTop + results.getBoundingClientRect().top - SEARCH_BAR_HEIGHT;
+    if (scroller.scrollTop > top) scroller.scrollTop = top;
+  };
 
   const filters = {
     keyword,
@@ -1537,7 +1551,7 @@ function Catalog({
           placeholder="カード名・効果で検索"
           value={keyword}
           onChange={(e) => {
-            setKeyword(e.target.value);
+            changeKeyword(e.target.value);
           }}
           className={`${inputClass} min-h-11 flex-1`}
         />
@@ -2000,6 +2014,8 @@ function Catalog({
           </div>
       </div>}
 
+      {/* 件数が少なくても1画面分の高さを保ち、入力のたびに画面の位置が動かないようにする。 */}
+      <div ref={resultsRef} className="min-h-dvh [overflow-anchor:none]">
       <div className="mt-3 flex min-h-9 items-center gap-3">
       <p className="text-sm text-[var(--dim)]" role="status">
         {search.isPending || search.isPlaceholderData
@@ -2073,6 +2089,7 @@ function Catalog({
             : `もっと見る（残り${searchTotal - searchCardsList.length}種）`}
         </button>
       )}
+      </div>
 
       <ScrollTopButton />
     </section>

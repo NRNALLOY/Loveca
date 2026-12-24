@@ -474,3 +474,13 @@ select, input[type="text"], input[type="search"], input:not([type]), textarea {
 }
 [data-drop-ok][data-drop-over]:not(button) { background-color: rgba(229, 0, 126, 0.2); }
 button[data-drop-over] { background-color: var(--accent); color: #fff; }
+
+/*
+ * パソコンでは縦のスクロールバーの場所を常に空けておく。
+ * 件数が減ってバーが消えたときに、画面全体が横へずれるのを防ぐ。
+ */
+@media (hover: hover) and (pointer: fine) {
+  html {
+    overflow-y: scroll;
+  }
+}
