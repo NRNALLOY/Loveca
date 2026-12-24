@@ -18405,6 +18405,9 @@ function underSummaryOf(member: StageMember): string {
 // 未配置のカード＝山札（p.deck）。上から fixedTop 枚は順番を決めたカード。
 // ---------------------------------------------------------------------------
 
+/** エディターの「成功率を隠す」を覚えておく場所。 */
+const EDITOR_ODDS_HIDDEN_KEY = "loveca-editor-odds-hidden";
+
 /** エディターでカードを置ける場所。 */
 type EditorSpot =
   | { kind: "unplaced" }
@@ -19310,6 +19313,21 @@ function SoloPlay({
   const [edWaitingOpen, setEdWaitingOpen] = useState(false);
   const [edWaitingPicks, setEdWaitingPicks] = useState<number[]>([]);
   const [edAdjustOpen, setEdAdjustOpen] = useState(false);
+  // 成功率を隠すか（端末に覚えておく）。
+  const [edOddsHidden, setEdOddsHidden] = useState(() => {
+    try {
+      return localStorage.getItem(EDITOR_ODDS_HIDDEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(EDITOR_ODDS_HIDDEN_KEY, edOddsHidden ? "1" : "0");
+    } catch {
+      // 保存できなくても表示には影響しない。
+    }
+  }, [edOddsHidden]);
   // メンバー登場: 確認シートではなく、手札で選んだメンバーを
   // 登場エリア（バトンタッチならバトン元のメンバー）にタッチして出す。
   const [playSelection, setPlaySelection] = useState<{
@@ -23758,8 +23776,7 @@ function SoloPlay({
   };
   // エールで結果が変わる効果があるときは、盤面が変わるたびに成功率をシミュレーションで出し直す。
   const edAutoKey = game?.editor ? editorBoardKey(game) : null;
-  // 成功時スコアの加点の確率もシミュレーションで出すので、ライブがあれば常に回す。
-  const edAutoNeeds = game?.editor ? editorOddsOf(game).hasLive : false;
+  const edAutoNeeds = game?.editor ? editorOddsOf(game).needsSim : false;
   useEffect(() => {
     const g = gameRef.current;
     if (!g?.editor || !edAutoKey || !edAutoNeeds) return;
@@ -23872,22 +23889,13 @@ function SoloPlay({
     return { odds, text, approx, sim };
   };
 
-  /** 成功時スコアと、エールの加点が乗る確率（シミュレーションの結果から）。 */
-  const editorScoreLine = (g: SoloGame) => {
-    let base: number | null = null;
+  /** 成功時スコア（エールの加点は含まない）。 */
+  const editorScoreOf = (g: SoloGame): number | null => {
     try {
-      base = editorOddsOf(g).hasLive ? editorBaseScore(g) : null;
+      return editorOddsOf(g).hasLive ? editorBaseScore(g) : null;
     } catch {
-      base = null;
+      return null;
     }
-    const { sim } = editorOddsLine(g);
-    const succ = sim?.summary.successes ?? 0;
-    const bonus =
-      sim && base !== null && succ > 0
-        ? Object.entries(sim.summary.scores).reduce((sum, [score, n]) => (Number(score) > base! ? sum + n : sum), 0)
-        : null;
-    const bonusRate = bonus !== null && succ > 0 ? bonus / succ : null;
-    return { base, bonusRate, ready: !!sim };
   };
 
   /** 所持ハート・必要ハート・不足を並べた表。 */
@@ -23947,40 +23955,75 @@ function SoloPlay({
         aria-label="ライブ成功率"
         className={`flex min-h-0 flex-col overflow-hidden border-2 border-dashed border-[var(--cyan)] bg-white/80 ${compact ? "justify-center gap-0.5 px-1.5 py-1" : "gap-1.5 p-3"}`}
       >
-        <p className={`flex min-w-0 items-center gap-1.5 font-black leading-none ${compact ? "text-[11px]" : "text-xs"}`}>
-          成功率
-          <span className="font-orb text-[var(--dim)]">
-            エール{odds.blades}枚・山札{odds.deck}
+        <button
+          type="button"
+          aria-pressed={edOddsHidden}
+          aria-label={edOddsHidden ? "成功率を表示する" : `成功率 ${text}（押すと隠す）`}
+          title={edOddsHidden ? "クリックで表示" : "クリックで隠す"}
+          onClick={() => setEdOddsHidden((v) => !v)}
+          className={`flex min-h-0 w-full min-w-0 cursor-pointer flex-col text-left ${compact ? "gap-0.5" : "gap-1.5"}`}
+        >
+          <span className={`flex min-w-0 items-center gap-1.5 font-black leading-none ${compact ? "text-[11px]" : "text-xs"}`}>
+            成功率
+            <span className="font-orb text-[var(--dim)]">
+              エール{odds.blades}枚・山札{odds.deck}
+            </span>
           </span>
-        </p>
-        <p className="flex min-w-0 items-baseline gap-2 leading-none">
-          <span className={`font-orb ${compact ? "text-base" : "text-2xl"}`} aria-live="polite">
-            {text}
-          </span>
-          {approx && !compact && <span className="text-[10px] font-bold text-[var(--dim)]">1000回の結果</span>}
-        </p>
+          {edOddsHidden ? (
+            <span className={`font-black leading-none text-[var(--dim)] ${compact ? "py-0.5 text-xs" : "py-1 text-base"}`}>
+              {compact ? "タップで表示" : "クリックで表示"}
+            </span>
+          ) : (
+            <span className="flex min-w-0 items-baseline gap-2 leading-none">
+              <span className={`font-orb ${compact ? "text-base" : "text-2xl"}`}>{text}</span>
+              {approx && !compact && <span className="text-[10px] font-bold text-[var(--dim)]">1000回の結果</span>}
+            </span>
+          )}
+        </button>
         {!odds.hasLive && (
           <p className={`min-w-0 font-bold leading-tight text-[var(--dim)] ${compact ? "text-[10px]" : "text-[11px]"}`}>
             ライブを置くと計算します
           </p>
         )}
-        {odds.hasLive && !compact && (() => {
-          const sc = editorScoreLine(g);
-          return (
-            <p className="min-w-0 text-xs font-black leading-snug">
-              成功時スコア <span className="font-orb text-base">{sc.base ?? "-"}</span>
-              <span className="ml-2 font-bold text-[var(--dim)]">加点が乗る確率</span>{" "}
-              <span className="font-orb text-base">
-                {sc.bonusRate === null ? (sc.ready ? "-" : "…") : `約${(sc.bonusRate * 100).toFixed(1)}%`}
-              </span>
-            </p>
-          );
-        })()}
+        {odds.hasLive && !compact && (
+          <p className="min-w-0 text-xs font-black leading-snug">
+            成功時スコア <span className="font-orb text-base">{editorScoreOf(g) ?? "-"}</span>
+          </p>
+        )}
         {odds.cheerEffects.length > 0 && !compact && (
           <p className="min-w-0 text-[11px] font-bold leading-tight text-[var(--cyan-ink)]" title={odds.cheerEffects.join("・")}>
             エールで変わる効果も計算：{odds.cheerEffects.map((n) => `「${n}」`).join("")}
           </p>
         )}
+      </section>
+    );
+  };
+
+  /** 山札に残っているブレードハートの内訳（0のものは出さない）。 */
+  const editorDeckHearts = (g: SoloGame) => {
+    const deck = g.players[0].deck;
+    const chips = countBladeHeartChips(deck.map((c) => ({ card: c.card, count: 1 }))).filter((c) => c.count > 0);
+    return (
+      <section
+        role="tooltip"
+        aria-label={`山札${deck.length}枚のブレードハート内訳`}
+        className="border border-[var(--cyan)] bg-white p-3 shadow-lg"
+      >
+        <p className="text-xs font-black leading-none">
+          山札のブレードハート <span className="font-orb text-[var(--dim)]">{deck.length}枚</span>
+        </p>
+        <ul className="mt-2 grid grid-cols-3 gap-x-2 gap-y-1.5">
+          {chips.map((chip) => {
+            const option = bladeHeartOption(chip.key ?? "none");
+            return (
+              <li key={chip.label} className="flex items-center gap-1.5" aria-label={`${chip.label} ${chip.count}${chip.unit}`}>
+                {option && <BladeHeartIcon option={option} className="h-6 w-6" />}
+                <span className="font-orb text-base leading-none">{chip.count}</span>
+              </li>
+            );
+          })}
+        </ul>
+        {chips.length === 0 && <p className="mt-2 text-xs text-[var(--dim)]">山札は空です</p>}
       </section>
     );
   };
@@ -23991,33 +24034,29 @@ function SoloPlay({
     const players = [...g.players] as SoloGame["players"];
     players[0] = { ...g.players[0], liveZone: g.players[0].liveZone.map((x) => ({ ...x, faceUp: true })) };
     const required = requiredHeartsOf({ ...g, players }, 0);
-    const ownedTotal = owned.hearts.reduce((a, b) => a + b, 0) + owned.all;
+    // ブレード1つでエール1枚＝最大でハート1つ分とみなし、ブレードと所持ハートを足して必要ハートと比べる。
+    const total = bladeTotalOf(g, 0) + owned.hearts.reduce((a, b) => a + b, 0) + owned.all;
     const requiredTotal = required.reduce((a, b) => a + b, 0);
-    const short = heartShortOf(owned, required);
+    const lacking = total < requiredTotal;
     return (
       <section aria-label="盤面の総スタッツ" className="flex min-h-0 flex-col gap-1.5 border border-[var(--border)] bg-white/90 p-3">
         <p className="flex items-baseline gap-2 leading-none">
           <span className="en-label">STATS</span>
           <span className="text-xs font-black">盤面の総スタッツ</span>
         </p>
-        <dl className="grid grid-cols-3 gap-1 text-center">
-          <div className="bg-[var(--surface2)] px-1 py-1">
-            <dt className="text-[10px] font-black text-[var(--dim)]">ブレード</dt>
-            <dd className="font-orb text-lg leading-tight">{bladeTotalOf(g, 0)}</dd>
-          </div>
-          <div className="bg-[var(--surface2)] px-1 py-1">
-            <dt className="text-[10px] font-black text-[var(--dim)]">所持ハート</dt>
-            <dd className="font-orb text-lg leading-tight">{ownedTotal}</dd>
-          </div>
-          <div className="bg-[var(--surface2)] px-1 py-1">
-            <dt className="text-[10px] font-black text-[var(--dim)]">必要ハート</dt>
-            <dd className={`font-orb text-lg leading-tight ${short.colorShort || short.totalShort > 0 ? "text-[var(--bad)]" : ""}`}>
-              {requiredTotal}
-            </dd>
-          </div>
-        </dl>
+        <p
+          className="bg-[var(--surface2)] px-2 py-1.5 text-center"
+          aria-label={`ブレードとハートの合計${total}、必要ハート${requiredTotal}${lacking ? "（足りない）" : ""}`}
+        >
+          <span className="block text-[10px] font-black text-[var(--dim)]">ブレード＋ハート / 必要ハート</span>
+          <span className="font-orb text-2xl leading-tight">
+            <span className={lacking ? "text-[var(--bad)]" : ""}>{total}</span>
+            <span className="mx-1 text-[var(--dim)]">/</span>
+            {requiredTotal}
+          </span>
+        </p>
         {editorHeartTable(g, false)}
-        <p className="text-[10px] leading-snug text-[var(--dim)]">エールでめくる前の数字です。赤字は足りない色。</p>
+        <p className="text-[10px] leading-snug text-[var(--dim)]">表はエールでめくる前のハート。赤字は足りない色。</p>
       </section>
     );
   };
@@ -24240,37 +24279,6 @@ function SoloPlay({
     );
   };
 
-  /** メンバーのウェイト切り替えボタン。 */
-  const editorWaitButton = (g: SoloGame, area: number, onCard = false) => {
-    const m = g.players[0].stage[area];
-    if (!m || !g.editor) return null;
-    return (
-      <button
-        style={
-          onCard
-            ? {
-                bottom: m.wait
-                  ? "calc((100cqh - min(70cqw, 98cqh)) / 2 + 4px)"
-                  : "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 4px)",
-              }
-            : undefined
-        }
-        type="button"
-        aria-pressed={m.wait}
-        aria-label={`${AREA_NAMES[area]}の${m.card.name}を${m.wait ? "アクティブに戻す" : "ウェイトにする"}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          apply((x) => editorToggleWait(x, area));
-        }}
-        className={`absolute ${onCard ? "" : "bottom-0"} left-1/2 z-30 min-h-0 -translate-x-1/2 whitespace-nowrap px-2 py-1 text-[11px] font-black leading-none shadow ${
-          m.wait ? "bg-[var(--ink)] text-white" : "border border-[var(--border)] bg-white text-[var(--text)]"
-        }`}
-      >
-        {m.wait ? "ウェイト中" : "ウェイト"}
-      </button>
-    );
-  };
-
   /** 盤面づくりの画面（PC・スマホ）。 */
   const renderEditorBoard = (g: SoloGame) => {
     const p = g.players[0];
@@ -24339,10 +24347,10 @@ function SoloPlay({
       <div className="grid h-full min-h-0 min-w-0 flex-1 grid-cols-3 gap-1 lg:gap-3" aria-label="自分のステージ">
         {p.stage.map((m, area) => (
           <div key={area} data-drop={`stage-${area}`} className="flex min-h-0 min-w-0 flex-col">
-            <div className={`relative min-h-0 min-w-0 flex-1 lg:pb-7 [container-type:size] ${selecting ? "slot-glow" : ""}`}>
+            <div className={`relative min-h-0 min-w-0 flex-1 [container-type:size] ${selecting ? "slot-glow" : ""}`}>
               {m ? (
                 <>
-                  <span className="absolute inset-0 lg:bottom-7" {...dragProps("stage", m.uid)}>
+                  <span className="absolute inset-0" {...dragProps("stage", m.uid)}>
                     <span className="absolute inset-0 [container-type:size]">
                       <SoloCardTile
                         fitTurn
@@ -24376,14 +24384,13 @@ function SoloPlay({
                       {memberStatChips(g, 0, m, area)}
                     </span>
                   </span>
-                  {editorWaitButton(g, area, !wideScreen)}
                 </>
               ) : selecting ? (
                 <button
                   type="button"
                   aria-label={`選んだカードを${AREA_NAMES[area]}に置く`}
                   onClick={() => editorPlaceSelected({ kind: "stage", area })}
-                  className="lcorner lcorner-pink slot-glow absolute left-1/2 top-1/2 lg:top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--accent)] bg-[var(--accent)]/10 text-xs font-black text-[var(--accent)]"
+                  className="lcorner lcorner-pink slot-glow absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center border border-[var(--accent)] bg-[var(--accent)]/10 text-xs font-black text-[var(--accent)]"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
                   ここに置く
@@ -24391,7 +24398,7 @@ function SoloPlay({
               ) : (
                 <div
                   aria-hidden="true"
-                  className="lcorner absolute left-1/2 top-1/2 lg:top-[calc(50%-14px)] flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center whitespace-nowrap border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
+                  className="lcorner absolute left-1/2 top-1/2 flex aspect-[5/7] -translate-x-1/2 -translate-y-1/2 items-center justify-center whitespace-nowrap border border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)] lg:text-sm"
                   style={{ width: STAGE_CARD_WIDTH }}
                 >
                   メンバー
@@ -24584,11 +24591,15 @@ function SoloPlay({
             </p>
             <div className="min-h-0 flex-1">{liveRow}</div>
           </div>
-          <div className="row-span-2 flex min-h-0 flex-col gap-3 overflow-y-auto">
+          <div className="row-span-2 flex min-h-0 flex-col gap-3 overflow-y-auto [&>section]:shrink-0">
             {editorProbaPanel(g, false)}
             {editorStatsPanel(g)}
-            <div className="mt-auto flex shrink-0 items-end justify-center gap-4 pb-1">
-              {deckButton(true)}
+            <div className="relative mt-auto flex shrink-0 items-end justify-center gap-4 pb-1">
+              {/* 山札にカーソルを置いている間だけ、ブレードハートの内訳を真上に出す。 */}
+              <div className="peer flex">{deckButton(true)}</div>
+              <div className="pointer-events-none absolute inset-x-0 bottom-full z-30 mb-2 hidden peer-hover:block peer-has-[:focus-visible]:block">
+                {editorDeckHearts(g)}
+              </div>
               {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, true)}
             </div>
           </div>
@@ -24842,9 +24853,11 @@ function SoloPlay({
               </button>
               {moveButton}
             </div>
-            <p className="mt-3 text-sm font-black">
-              いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
-            </p>
+            {!edOddsHidden && (
+              <p className="mt-3 text-sm font-black">
+                いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
+              </p>
+            )}
             <button type="button" className="sticky bottom-0 mt-3 min-h-11 w-full bg-[var(--surface2)] font-black" onClick={close}>
               閉じる
             </button>
@@ -24895,9 +24908,11 @@ function SoloPlay({
               </button>
               {moveButton}
             </div>
-            <p className="mt-3 text-sm font-black">
-              いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
-            </p>
+            {!edOddsHidden && (
+              <p className="mt-3 text-sm font-black">
+                いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
+              </p>
+            )}
             <button type="button" className="sticky bottom-0 mt-3 min-h-11 w-full bg-[var(--surface2)] font-black" onClick={close}>
               閉じる
             </button>
@@ -25331,9 +25346,11 @@ function SoloPlay({
               )}
             </div>
           </div>
-          <p className="mt-3 text-sm font-black">
-            いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
-          </p>
+          {!edOddsHidden && (
+            <p className="mt-3 text-sm font-black">
+              いまの成功率：<span className="font-orb">{editorOddsLine(g).text}</span>
+            </p>
+          )}
           <button type="button" className="sticky bottom-0 mt-3 min-h-11 w-full bg-[var(--surface2)] font-black" onClick={() => setEdAdjustOpen(false)}>
             閉じる
           </button>
