@@ -254,3 +254,17 @@ describe("一人回し・エディターモードで使えるデッキ", () => {
     }
   });
 });
+
+describe("ターン数とスコア", () => {
+  test("ターン数を変えられ、成功した回のスコアを集計する", () => {
+    const { g, member, live } = newEditor();
+    engine.editorSetTurn(g, 5);
+    expect(g.turn).toBe(5);
+    engine.editorPlace(g, uidOf(g, member), { kind: "stage", area: 1 });
+    engine.editorPlace(g, uidOf(g, live), { kind: "liveZone" });
+    const sum = engine.editorSimulate(g, 200);
+    const counted = Object.values(sum.scores).reduce((a, b) => a + b, 0);
+    expect(counted).toBe(sum.successes);
+    expect(engine.editorBaseScore(g)).toBeGreaterThanOrEqual(0);
+  });
+});

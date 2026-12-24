@@ -18667,7 +18667,16 @@ function editorSnapshot(g: SoloGame): SoloGame {
 function editorMigrateSaved(g: SoloGame): SoloGame | null {
   const ed = g.editor;
   if (!ed) return g;
-  if (ed.stage === "setup") return g;
+  // 全体の補正はカードごとの補正に置き換えたので、以前の値は使わない（画面から見えなくなるため）。
+  const clearGlobal = (x: SoloGame) => {
+    const p = x.players[0];
+    p.heartBonus = [0, 0, 0, 0, 0, 0, 0];
+    p.allHeartBonus = 0;
+    p.manualBlade = 0;
+    for (const m of p.energy) m.wait = false;
+    return x;
+  };
+  if (ed.stage === "setup") return clearGlobal(g);
   const base = ed.setupBase;
   if (!base?.editor) return null;
   const restored = editorSnapshot(base);
@@ -18675,7 +18684,7 @@ function editorMigrateSaved(g: SoloGame): SoloGame | null {
     restored.editor.stage = "setup";
     restored.editor.trial = false;
   }
-  return restored;
+  return clearGlobal(restored);
 }
 
 /** 複数のカードをまとめて置く。ステージは、押した枠から空いている枠へ順に置く。 */
@@ -18703,6 +18712,11 @@ function editorPlaceMany(g: SoloGame, uids: number[], dest: EditorSpot) {
     return;
   }
   for (const uid of list) editorPlace(g, uid, dest);
+}
+
+/** ターン数を決める（「〇ターン目以降」などの条件に使う）。 */
+function editorSetTurn(g: SoloGame, turn: number) {
+  g.turn = Math.max(1, Math.min(30, Math.floor(turn)));
 }
 
 /** メンバーのハート（色 1〜6、7=ALL）またはブレードの補正値を決める。 */
@@ -18820,6 +18834,8 @@ interface CheerRun {
   effectLog: string[];
   /** 自動で処理できなかった効果のカード名。 */
   unsupported: string[];
+  /** 成功したときのスコア（失敗は null）。 */
+  score: number | null;
 }
 
 /** シミュレーション用の土台（ログなどを外して、毎回の複製を軽くする）。 */
@@ -18967,6 +18983,7 @@ function editorRunCheerOnce(base: SoloGame): CheerRun {
   const check = checkLives(sim, 0);
   void logStart;
   return {
+    score: check.success ? liveScoreOf(sim, 0) : null,
     success: check.success,
     cheered: [...p.cheer],
     owned,
@@ -18989,6 +19006,8 @@ interface CheerSummary {
   avgCheered: number;
   avgBladeHearts: number;
   unsupported: string[];
+  /** 成功した回のスコアごとの回数。 */
+  scores: Record<number, number>;
 }
 
 function emptyCheerSummary(): CheerSummary {
@@ -19000,6 +19019,7 @@ function emptyCheerSummary(): CheerSummary {
     avgCheered: 0,
     avgBladeHearts: 0,
     unsupported: [],
+    scores: {},
   };
 }
 
@@ -19021,6 +19041,18 @@ function addCheerRun(sum: CheerSummary, run: CheerRun, p: SoloPlayer) {
     sum.avgBladeHearts += bh.hearts.reduce((a, b) => a + b, 0) + bh.all;
   }
   for (const name of run.unsupported) if (!sum.unsupported.includes(name)) sum.unsupported.push(name);
+  if (run.score !== null) sum.scores[run.score] = (sum.scores[run.score] ?? 0) + 1;
+}
+
+/** エールの加点（スコアアイコンなど）が無いときの、成功時のスコア。 */
+const editorBaseScoreCache = new WeakMap<SoloGame, { key: string; value: number }>();
+function editorBaseScore(g: SoloGame): number {
+  const key = editorBoardKey(g);
+  const cached = editorBaseScoreCache.get(g);
+  if (cached && cached.key === key) return cached.value;
+  const value = liveScoreOf(editorSimBase(g), 0);
+  editorBaseScoreCache.set(g, { key, value });
+  return value;
 }
 
 /** まとめて N 回行う（テスト・計算用。画面では少しずつ回す）。 */
@@ -19064,6 +19096,7 @@ function editorBoardKey(g: SoloGame): string {
     p.cheerDelta ?? 0,
     (p.requiredHeartDelta ?? []).join(","),
     g.editor?.fixedTop ?? 0,
+    g.turn,
   ].join("|");
 }
 
@@ -21542,95 +21575,7 @@ function SoloPlay({
                   />
                   </span>
                   {!boardPrompt && effectIcon(m.uid, m.card, "stage")}
-                  {(() => {
-                    // 効果で変わったハート・ブレード・コストをカード上に表示する。
-                    const d = statDeltaOf(g, side, m, area);
-                    const chips: Array<{ key: string; text: string; node?: ReactNode; tone: "up" | "down" }> = [];
-                    const icons = (emoji: string, n: number) =>
-                      n > 4 ? `${emoji}×${n}` : emoji.repeat(n);
-                    // 盤面のチップは絵文字ではなく画像アイコンで並べる。
-                    const iconNode = (kind: string, n: number, neg: boolean): ReactNode => {
-                      const one = (k: number) =>
-                        kind === "blade" ? (
-                          <img key={k} src="./icons/blade.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
-                        ) : kind === "all" ? (
-                          <img key={k} src="./icons/heart-all.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
-                        ) : (
-                          <HeartIcon key={k} index={Number(kind)} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
-                        );
-                      return (
-                        <>
-                          {neg ? "−" : ""}
-                          {n > 4 ? <>{one(0)}×{n}</> : Array.from({ length: n }, (_, k) => one(k))}
-                        </>
-                      );
-                    };
-                    d.hearts.forEach((n, i) => {
-                      if (n !== 0) {
-                        chips.push({
-                          key: `h${i}`,
-                          text: `${n < 0 ? "−" : ""}${icons(HEART_EMOJI[i] ?? "❤️", Math.abs(n))}`,
-                          node: iconNode(String(i), Math.abs(n), n < 0),
-                          tone: n > 0 ? "up" : "down",
-                        });
-                      }
-                    });
-                    if (d.all !== 0) {
-                      chips.push({
-                        key: "all",
-                        text: `${d.all < 0 ? "−" : ""}${icons("🌈", Math.abs(d.all))}`,
-                        node: iconNode("all", Math.abs(d.all), d.all < 0),
-                        tone: d.all > 0 ? "up" : "down",
-                      });
-                    }
-                    if (d.blade !== 0) {
-                      chips.push({
-                        key: "blade",
-                        text: `${d.blade < 0 ? "−" : ""}${icons("🗡️", Math.abs(d.blade))}`,
-                        node: iconNode("blade", Math.abs(d.blade), d.blade < 0),
-                        tone: d.blade > 0 ? "up" : "down",
-                      });
-                    }
-                    if (d.cost !== 0) {
-                      chips.push({
-                        key: "cost",
-                        text: `コスト${d.cost > 0 ? "+" : "−"}${Math.abs(d.cost)}`,
-                        tone: d.cost < 0 ? "up" : "down",
-                      });
-                    }
-                    if (chips.length === 0) return null;
-                    return (
-                      <span
-                        aria-label={`効果で変化: ${chips.map((c) => c.text).join("、")}`}
-                        className="pointer-events-none absolute z-20 flex max-w-[96%] flex-col items-start gap-0.5"
-                        style={
-                          m.wait
-                            ? {
-                                left: "calc(50% - min(49cqw, 68.6cqh) + 2px)",
-                                top: "calc((100cqh - min(70cqw, 98cqh)) / 2 + 2px)",
-                              }
-                            : {
-                                left: "calc(50% - min(35cqw, 49cqh) + 2px)",
-                                top: "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 2px)",
-                              }
-                        }
-                      >
-                        {chips.map((c) => (
-                          <span
-                            key={c.key}
-                            style={{ fontSize: "min(30px, 17cqw)" }}
-                            className={`whitespace-nowrap rounded-full px-1.5 py-px font-black leading-tight shadow ring-1 ring-black/30 ${
-                              c.tone === "up"
-                                ? "bg-white text-black"
-                                : "bg-[var(--bad)] text-white"
-                            }`}
-                          >
-                            {c.node ?? c.text}
-                          </span>
-                        ))}
-                      </span>
-                    );
-                  })()}
+                  {memberStatChips(g, side, m, area)}
                   {((m.underEnergy?.length ?? 0) > 0 ||
                     (m.underCards?.length ?? 0) > 0) && (
                     <span
@@ -23636,6 +23581,133 @@ function SoloPlay({
     );
   };
 
+  /** 効果・補正で変わったハート・ブレード・コストを、カードの上にアイコンで出す。 */
+  const memberStatChips = (g: SoloGame, side: Side, m: StageMember, area: number): ReactNode => {
+                    // 効果で変わったハート・ブレード・コストをカード上に表示する。
+                    const d = statDeltaOf(g, side, m, area);
+                    const chips: Array<{ key: string; text: string; node?: ReactNode; tone: "up" | "down" }> = [];
+                    const icons = (emoji: string, n: number) =>
+                      n > 4 ? `${emoji}×${n}` : emoji.repeat(n);
+                    // 盤面のチップは絵文字ではなく画像アイコンで並べる。
+                    const iconNode = (kind: string, n: number, neg: boolean): ReactNode => {
+                      const one = (k: number) =>
+                        kind === "blade" ? (
+                          <img key={k} src="./icons/blade.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
+                        ) : kind === "all" ? (
+                          <img key={k} src="./icons/heart-all.png" alt="" draggable={false} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
+                        ) : (
+                          <HeartIcon key={k} index={Number(kind)} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
+                        );
+                      return (
+                        <>
+                          {neg ? "−" : ""}
+                          {n > 4 ? <>{one(0)}×{n}</> : Array.from({ length: n }, (_, k) => one(k))}
+                        </>
+                      );
+                    };
+                    d.hearts.forEach((n, i) => {
+                      if (n !== 0) {
+                        chips.push({
+                          key: `h${i}`,
+                          text: `${n < 0 ? "−" : ""}${icons(HEART_EMOJI[i] ?? "❤️", Math.abs(n))}`,
+                          node: iconNode(String(i), Math.abs(n), n < 0),
+                          tone: n > 0 ? "up" : "down",
+                        });
+                      }
+                    });
+                    if (d.all !== 0) {
+                      chips.push({
+                        key: "all",
+                        text: `${d.all < 0 ? "−" : ""}${icons("🌈", Math.abs(d.all))}`,
+                        node: iconNode("all", Math.abs(d.all), d.all < 0),
+                        tone: d.all > 0 ? "up" : "down",
+                      });
+                    }
+                    if (d.blade !== 0) {
+                      chips.push({
+                        key: "blade",
+                        text: `${d.blade < 0 ? "−" : ""}${icons("🗡️", Math.abs(d.blade))}`,
+                        node: iconNode("blade", Math.abs(d.blade), d.blade < 0),
+                        tone: d.blade > 0 ? "up" : "down",
+                      });
+                    }
+                    if (d.cost !== 0) {
+                      chips.push({
+                        key: "cost",
+                        text: `コスト${d.cost > 0 ? "+" : "−"}${Math.abs(d.cost)}`,
+                        tone: d.cost < 0 ? "up" : "down",
+                      });
+                    }
+                    if (chips.length === 0) return null;
+                    return (
+                      <span
+                        aria-label={`効果で変化: ${chips.map((c) => c.text).join("、")}`}
+                        className="pointer-events-none absolute z-20 flex max-w-[96%] flex-col items-start gap-0.5"
+                        style={
+                          m.wait
+                            ? {
+                                left: "calc(50% - min(49cqw, 68.6cqh) + 2px)",
+                                top: "calc((100cqh - min(70cqw, 98cqh)) / 2 + 2px)",
+                              }
+                            : {
+                                left: "calc(50% - min(35cqw, 49cqh) + 2px)",
+                                top: "calc((100cqh - min(98cqw, 137.2cqh)) / 2 + 2px)",
+                              }
+                        }
+                      >
+                        {chips.map((c) => (
+                          <span
+                            key={c.key}
+                            style={{ fontSize: "min(30px, 17cqw)" }}
+                            className={`whitespace-nowrap rounded-full px-1.5 py-px font-black leading-tight shadow ring-1 ring-black/30 ${
+                              c.tone === "up"
+                                ? "bg-white text-black"
+                                : "bg-[var(--bad)] text-white"
+                            }`}
+                          >
+                            {c.node ?? c.text}
+                          </span>
+                        ))}
+                      </span>
+                    );
+                    };
+
+  /** ライブカードの必要ハートを変えた分を、カードの上にアイコンで出す（減った分は「−」）。 */
+  const liveRequiredChips = (slot: LiveSlot): ReactNode => {
+    if (!slot.requiredSet) return null;
+    const diffs = [1, 2, 3, 4, 5, 6, 0]
+      .map((i) => ({ i, n: (slot.requiredSet?.[i] ?? 0) - (slot.card.hearts[i] ?? 0) }))
+      .filter((d) => d.n !== 0);
+    if (diffs.length === 0) return null;
+    const text = diffs.map((d) => `${HEART_COLORS[d.i] ?? "無色"}${d.n > 0 ? "+" : "−"}${Math.abs(d.n)}`).join("、");
+    return (
+      <span
+        aria-label={`必要ハートを変更: ${text}`}
+        className="pointer-events-none absolute left-1 top-1 z-20 flex max-w-[96%] flex-wrap items-center gap-0.5"
+      >
+        <span className="rounded-full bg-[var(--ink)] px-1.5 py-px text-[10px] font-black leading-tight text-white">必要</span>
+        {diffs.map((d) => (
+          <span
+            key={d.i}
+            className={`whitespace-nowrap rounded-full px-1.5 py-px text-[11px] font-black leading-tight shadow ring-1 ring-black/30 ${
+              d.n < 0 ? "bg-white text-black" : "bg-[var(--bad)] text-white"
+            }`}
+          >
+            {d.n > 0 ? "+" : "−"}
+            {d.i === 0 ? (
+              <>無{Math.abs(d.n)}</>
+            ) : (
+              <>
+                <HeartIcon index={d.i} className="inline-block h-[1.1em] w-[1.1em] align-[-0.2em]" />
+                {Math.abs(d.n) > 1 ? `×${Math.abs(d.n)}` : ""}
+              </>
+            )}
+          </span>
+        ))}
+      </span>
+    );
+  };
+
   // ---------------------------------------------------------------------------
   // エディターのシミュレーション。画面が固まらないよう、少しずつ（1回に50回ずつ）回す。
   // ---------------------------------------------------------------------------
@@ -23664,7 +23736,10 @@ function SoloPlay({
         return;
       }
       const done = summary.runs >= EDITOR_SIM_RUNS;
-      onProgress({ ...summary, colorFails: [...summary.colorFails], unsupported: [...summary.unsupported] }, done);
+      onProgress(
+        { ...summary, colorFails: [...summary.colorFails], unsupported: [...summary.unsupported], scores: { ...summary.scores } },
+        done,
+      );
       if (!done) window.setTimeout(step, 0);
     };
     window.setTimeout(step, 0);
@@ -23683,7 +23758,8 @@ function SoloPlay({
   };
   // エールで結果が変わる効果があるときは、盤面が変わるたびに成功率をシミュレーションで出し直す。
   const edAutoKey = game?.editor ? editorBoardKey(game) : null;
-  const edAutoNeeds = game?.editor ? editorOddsOf(game).needsSim && editorOddsOf(game).hasLive : false;
+  // 成功時スコアの加点の確率もシミュレーションで出すので、ライブがあれば常に回す。
+  const edAutoNeeds = game?.editor ? editorOddsOf(game).hasLive : false;
   useEffect(() => {
     const g = gameRef.current;
     if (!g?.editor || !edAutoKey || !edAutoNeeds) return;
@@ -23782,10 +23858,11 @@ function SoloPlay({
     const sim = edAutoSim && edAutoSim.key === key ? edAutoSim : null;
     let chance = odds.chance;
     let approx = false;
-    if (odds.needsSim && odds.hasLive) {
+    if (odds.needsSim && odds.hasLive && sim) {
       chance = sim && sim.summary.runs > 0 ? sim.summary.successes / sim.summary.runs : null;
       approx = true;
     }
+    if (odds.needsSim && odds.hasLive && !sim) chance = null;
     const text =
       chance === null
         ? odds.needsSim && odds.hasLive
@@ -23793,6 +23870,24 @@ function SoloPlay({
           : "--%"
         : `${approx ? "約" : ""}${(chance * 100).toFixed(1)}%`;
     return { odds, text, approx, sim };
+  };
+
+  /** 成功時スコアと、エールの加点が乗る確率（シミュレーションの結果から）。 */
+  const editorScoreLine = (g: SoloGame) => {
+    let base: number | null = null;
+    try {
+      base = editorOddsOf(g).hasLive ? editorBaseScore(g) : null;
+    } catch {
+      base = null;
+    }
+    const { sim } = editorOddsLine(g);
+    const succ = sim?.summary.successes ?? 0;
+    const bonus =
+      sim && base !== null && succ > 0
+        ? Object.entries(sim.summary.scores).reduce((sum, [score, n]) => (Number(score) > base! ? sum + n : sum), 0)
+        : null;
+    const bonusRate = bonus !== null && succ > 0 ? bonus / succ : null;
+    return { base, bonusRate, ready: !!sim };
   };
 
   /** 所持ハート・必要ハート・不足を並べた表。 */
@@ -23869,12 +23964,60 @@ function SoloPlay({
             ライブを置くと計算します
           </p>
         )}
+        {odds.hasLive && !compact && (() => {
+          const sc = editorScoreLine(g);
+          return (
+            <p className="min-w-0 text-xs font-black leading-snug">
+              成功時スコア <span className="font-orb text-base">{sc.base ?? "-"}</span>
+              <span className="ml-2 font-bold text-[var(--dim)]">加点が乗る確率</span>{" "}
+              <span className="font-orb text-base">
+                {sc.bonusRate === null ? (sc.ready ? "-" : "…") : `約${(sc.bonusRate * 100).toFixed(1)}%`}
+              </span>
+            </p>
+          );
+        })()}
         {odds.cheerEffects.length > 0 && !compact && (
           <p className="min-w-0 text-[11px] font-bold leading-tight text-[var(--cyan-ink)]" title={odds.cheerEffects.join("・")}>
             エールで変わる効果も計算：{odds.cheerEffects.map((n) => `「${n}」`).join("")}
           </p>
         )}
-        {!compact && odds.hasLive && editorHeartTable(g, false)}
+      </section>
+    );
+  };
+
+  /** 盤面の総スタッツ（ハート・ブレードを数字で）。 */
+  const editorStatsPanel = (g: SoloGame) => {
+    const owned = ownedHeartsOf(g, 0);
+    const players = [...g.players] as SoloGame["players"];
+    players[0] = { ...g.players[0], liveZone: g.players[0].liveZone.map((x) => ({ ...x, faceUp: true })) };
+    const required = requiredHeartsOf({ ...g, players }, 0);
+    const ownedTotal = owned.hearts.reduce((a, b) => a + b, 0) + owned.all;
+    const requiredTotal = required.reduce((a, b) => a + b, 0);
+    const short = heartShortOf(owned, required);
+    return (
+      <section aria-label="盤面の総スタッツ" className="flex min-h-0 flex-col gap-1.5 border border-[var(--border)] bg-white/90 p-3">
+        <p className="flex items-baseline gap-2 leading-none">
+          <span className="en-label">STATS</span>
+          <span className="text-xs font-black">盤面の総スタッツ</span>
+        </p>
+        <dl className="grid grid-cols-3 gap-1 text-center">
+          <div className="bg-[var(--surface2)] px-1 py-1">
+            <dt className="text-[10px] font-black text-[var(--dim)]">ブレード</dt>
+            <dd className="font-orb text-lg leading-tight">{bladeTotalOf(g, 0)}</dd>
+          </div>
+          <div className="bg-[var(--surface2)] px-1 py-1">
+            <dt className="text-[10px] font-black text-[var(--dim)]">所持ハート</dt>
+            <dd className="font-orb text-lg leading-tight">{ownedTotal}</dd>
+          </div>
+          <div className="bg-[var(--surface2)] px-1 py-1">
+            <dt className="text-[10px] font-black text-[var(--dim)]">必要ハート</dt>
+            <dd className={`font-orb text-lg leading-tight ${short.colorShort || short.totalShort > 0 ? "text-[var(--bad)]" : ""}`}>
+              {requiredTotal}
+            </dd>
+          </div>
+        </dl>
+        {editorHeartTable(g, false)}
+        <p className="text-[10px] leading-snug text-[var(--dim)]">エールでめくる前の数字です。赤字は足りない色。</p>
       </section>
     );
   };
@@ -23931,10 +24074,11 @@ function SoloPlay({
     const total = p.energy.length;
     const waits = p.energy.filter((e) => e.wait).length;
     const pool = p.energy.length + p.energyDeck.length;
+    void waits;
     return (
       <>
-        {editorStepper(small ? "エネ" : "エネルギー", total, (n) => apply((x) => editorSetEnergy(x, n, Math.min(waits, n))), 0, pool, small)}
-        {editorStepper(small ? "ウェイト" : "うちウェイト", waits, (n) => apply((x) => editorSetEnergy(x, total, n)), 0, total, small)}
+        {editorStepper(small ? "エネ" : "エネルギー", total, (n) => apply((x) => editorSetEnergy(x, n, 0)), 0, pool, small)}
+        {editorStepper("ターン", g.turn, (n) => apply((x) => editorSetTurn(x, n)), 1, 30, small)}
       </>
     );
   };
@@ -24054,9 +24198,6 @@ function SoloPlay({
         <p className="min-w-0 flex-1 truncate text-xs leading-snug text-[var(--dim)]">
           {hasLive ? "" : "カードを枠へドラッグ"}
         </p>
-        <button type="button" className={subButtonClass} onClick={() => setEdAdjustOpen(true)}>
-          補正
-        </button>
         <button
           type="button"
           className={subButtonClass}
@@ -24080,7 +24221,9 @@ function SoloPlay({
         </button>
         <button
           type="button"
-          className={`${primaryButtonClass} penlight`}
+          aria-label="1回やってみる（エールをめくって判定）"
+          title="1回やってみる"
+          className={`${primaryButtonClass} penlight !min-w-[64px] !px-5 text-xl leading-none`}
           disabled={!hasLive}
           onClick={() => {
             setEdSels([]);
@@ -24091,7 +24234,7 @@ function SoloPlay({
             }
           }}
         >
-          1回やってみる
+          ▶
         </button>
       </>
     );
@@ -24161,9 +24304,7 @@ function SoloPlay({
                     badge={
                       edSels.includes(c.uid)
                         ? "選択中"
-                        : spot.kind === "liveZone" && p.liveZone.find((s) => s.uid === c.uid)?.requiredSet
-                          ? "補正あり"
-                          : undefined
+                        : undefined
                     }
                     onLongPress={() => onOpenCard(c.card.id)}
                     label={`${editorSpotLabel(spot)}の${c.card.name}${
@@ -24180,6 +24321,10 @@ function SoloPlay({
                     {i === 0 ? empty : ""}
                   </span>
                 )}
+                {c && spot.kind === "liveZone" && (() => {
+                  const slot = p.liveZone.find((x) => x.uid === c.uid);
+                  return slot ? liveRequiredChips(slot) : null;
+                })()}
               </div>
             );
           })}
@@ -24207,9 +24352,7 @@ function SoloPlay({
                         badge={
                           edSels.includes(m.uid)
                             ? "選択中"
-                            : m.bladeBonus !== 0 || m.heartBonus.some((n) => n !== 0)
-                              ? "補正あり"
-                              : (m.underCards?.length ?? 0) > 0
+                            : (m.underCards?.length ?? 0) > 0
                                 ? `下×${m.underCards?.length}`
                                 : undefined
                         }
@@ -24230,6 +24373,7 @@ function SoloPlay({
                           editorTapCard(m.uid, { kind: "stage", area });
                         }}
                       />
+                      {memberStatChips(g, 0, m, area)}
                     </span>
                   </span>
                   {editorWaitButton(g, area, !wideScreen)}
@@ -24381,38 +24525,78 @@ function SoloPlay({
     const groups = editorUnplacedGroups(g);
 
     if (wideScreen) {
+      // PC: 左に成功ライブ（縦に並べる）・中央にライブ置き場とメンバー（ライブはメンバーの真上）・
+      // 右に成功率・盤面の総スタッツ・山札・控え室。
+      const successColumn = (
+        <div
+          className={`relative flex min-h-0 flex-col gap-2 overflow-y-auto pr-1 ${ring}`}
+          aria-label={`成功ライブ置き場 ${p.success.length}枚`}
+          data-drop="success"
+        >
+          {p.success.map((c) => (
+            <div key={c.uid} className="relative aspect-[7/5] w-full shrink-0 [container-type:size]" {...dragProps("success", c.uid)}>
+              <SoloCardTile
+                fill
+                landscape
+                card={c.card}
+                selected={edSels.includes(c.uid)}
+                badge={edSels.includes(c.uid) ? "選択中" : undefined}
+                onLongPress={() => onOpenCard(c.card.id)}
+                label={`成功ライブ置き場の${c.card.name}${selecting ? "" : "を選ぶ"}`}
+                onClick={() => editorTapCard(c.uid, { kind: "success" })}
+              />
+            </div>
+          ))}
+          {Array.from({ length: Math.max(0, 3 - p.success.length) }, (_, i) => (
+            <span
+              key={`empty-${i}`}
+              aria-hidden="true"
+              className="lcorner flex aspect-[7/5] w-full shrink-0 items-center justify-center border border-dashed border-[var(--border)] bg-white/55 text-[11px] font-bold text-[var(--dim)]"
+            >
+              {i === 0 && p.success.length === 0 ? "成功ライブ" : ""}
+            </span>
+          ))}
+          {editorDropButton({ kind: "success" }, "absolute right-1 top-1")}
+        </div>
+      );
       return (
         <section
           aria-label="エディターモードの盤面"
-          className="grid min-h-0 flex-1 gap-3 overflow-hidden px-6 pb-3 pt-4"
-          style={{ gridTemplateRows: "minmax(120px, 22%) minmax(0, 1fr) auto minmax(110px, 19%)" }}
+          className="grid min-h-0 flex-1 gap-x-5 gap-y-3 overflow-hidden px-6 pb-3 pt-4"
+          style={{
+            gridTemplateColumns: "clamp(110px, 11%, 170px) minmax(0, 1fr) clamp(250px, 21%, 300px)",
+            gridTemplateRows: "minmax(110px, 20%) minmax(0, 1fr) auto minmax(110px, 19%)",
+          }}
         >
-          <div className="flex min-h-0 gap-3">
-            <p className="flex w-12 shrink-0 flex-col justify-center leading-tight">
-              <span className="en-label">LIVE</span>
-              <span className="text-sm font-black">ライブ</span>
-            </p>
-            <div className="min-h-0 min-w-0 flex-1">{liveRow}</div>
-            <p className="flex w-12 shrink-0 flex-col justify-center leading-tight">
+          <div className="row-span-2 flex min-h-0 flex-col gap-1">
+            <p className="flex shrink-0 flex-wrap items-baseline gap-x-2 leading-none">
               <span className="en-label">SUCCESS</span>
-              <span className="text-sm font-black">
+              <span className="whitespace-nowrap text-sm font-black">
                 成功 <span className="font-orb">{p.success.length}</span>
               </span>
             </p>
-            <div className="min-h-0 min-w-0 flex-1">{successRow}</div>
-            <div className="min-h-0 w-[270px] shrink-0 overflow-y-auto xl:w-[300px]">{editorProbaPanel(g, false)}</div>
+            {successColumn}
           </div>
-          <div className="flex min-h-0 gap-6">
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1">{stageRow}</div>
-              <div className="stage-floor mt-1" aria-hidden="true" />
-            </div>
-            <div className="flex w-[230px] shrink-0 items-center justify-center gap-4">
+          <div className="flex min-h-0 flex-col gap-1">
+            <p className="flex shrink-0 items-baseline gap-2 leading-none">
+              <span className="en-label">LIVE</span>
+              <span className="text-sm font-black">ライブ</span>
+            </p>
+            <div className="min-h-0 flex-1">{liveRow}</div>
+          </div>
+          <div className="row-span-2 flex min-h-0 flex-col gap-3 overflow-y-auto">
+            {editorProbaPanel(g, false)}
+            {editorStatsPanel(g)}
+            <div className="mt-auto flex shrink-0 items-end justify-center gap-4 pb-1">
               {deckButton(true)}
               {pileButton("控え室", p.waiting.length, { kind: "waiting" }, openWaiting, true)}
             </div>
           </div>
-          <div className="flex min-h-[60px] flex-wrap items-center gap-3 border border-[var(--border)] bg-white/85 px-4 py-2">
+          <div className="flex min-h-0 min-w-0 flex-col">
+            <div className="min-h-0 flex-1">{stageRow}</div>
+            <div className="stage-floor mt-1" aria-hidden="true" />
+          </div>
+          <div className="col-span-3 flex min-h-[60px] flex-wrap items-center gap-3 border border-[var(--border)] bg-white/85 px-4 py-2">
             {editorEnergyControls(g, false)}
             <div
               aria-label="エディターの操作"
@@ -24430,7 +24614,7 @@ function SoloPlay({
               {selecting ? editorSelectionBar(g) : editorSetupButtons(g)}
             </div>
           </div>
-          <div className="flex min-h-0 gap-4">
+          <div className="col-span-3 flex min-h-0 gap-4">
             <p className="flex w-16 shrink-0 flex-col justify-center leading-tight">
               <span className="en-label">HAND</span>
               <span className="text-sm font-black">
@@ -24735,6 +24919,7 @@ function SoloPlay({
         <>
           <p className={`mt-1 text-2xl font-black ${run.success ? "text-[var(--good)]" : "text-[var(--bad)]"}`}>
             {run.success ? "成功" : "失敗"}
+            {run.success && run.score !== null && <span className="ml-2 text-base">スコア{run.score}</span>}
             {!run.success && shortText.length > 0 && (
               <span className="ml-2 text-sm">（{shortText.join("・")}）</span>
             )}
@@ -24879,6 +25064,42 @@ function SoloPlay({
             1回あたり平均：めくった枚数 <span className="font-orb">{summary.runs > 0 ? (summary.avgCheered / summary.runs).toFixed(1) : "--"}</span>枚・
             ブレードハート <span className="font-orb">{summary.runs > 0 ? (summary.avgBladeHearts / summary.runs).toFixed(2) : "--"}</span>個
           </p>
+          {summary.successes > 0 && (() => {
+            let base: number | null = null;
+            try {
+              base = editorBaseScore(g);
+            } catch {
+              base = null;
+            }
+            const rows = Object.entries(summary.scores)
+              .map(([score, n]) => ({ score: Number(score), n }))
+              .sort((a, b) => a.score - b.score);
+            return (
+              <>
+                <p className="mt-3 text-xs font-black">
+                  成功したときのスコア（成功{summary.successes}回のうち）
+                  {base !== null && <span className="ml-1 font-bold text-[var(--dim)]">加点なしは{base}</span>}
+                </p>
+                <ul className="mt-1 space-y-1 text-sm">
+                  {rows.map((r) => (
+                    <li key={r.score} className="flex items-center gap-2">
+                      <span className="w-20 shrink-0 font-black">
+                        スコア{r.score}
+                        {base !== null && r.score > base ? <span className="text-[var(--good)]">（+{r.score - base}）</span> : ""}
+                      </span>
+                      <span className="h-3 flex-1 bg-[var(--surface2)]">
+                        <span
+                          className={`block h-full ${base !== null && r.score > base ? "bg-[var(--good)]" : "bg-[var(--cyan)]"}`}
+                          style={{ width: `${(r.n / summary.successes) * 100}%` }}
+                        />
+                      </span>
+                      <span className="w-14 shrink-0 text-right font-orb">{pct(r.n, summary.successes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            );
+          })()}
           {summary.unsupported.length > 0 && (
             <p className="mt-2 text-xs font-black text-[var(--bad)]">
               {summary.unsupported.map((n) => `「${n}」`).join("")}の効果は自動で処理できず、計算に入っていません
@@ -27135,6 +27356,8 @@ export const soloEngineForTest = {
   editorCheerEffectNames,
   editorPlaceMany,
   editorSetMemberBonus,
+  editorSetTurn,
+  editorBaseScore,
   editorSetLiveRequired,
   editorResetStats,
   editorSimBase,
