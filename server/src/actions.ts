@@ -7,6 +7,7 @@
 // 12 lives, at most 4 copies of one card number, energy deck = 12, and the
 // ラブカポイント total must stay at 9 or below.
 
+import { kanaReadingLines, matchesKanaReading } from "./kana-readings";
 import {
 defineAction,
 refreshData,
@@ -222,7 +223,10 @@ export function cardMatchesKeyword(
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return true;
   const haystack = keywordHaystack(target);
-  return normalized.split(/\s+/).every((word) => haystack.includes(word));
+  const readings = kanaReadingLines([target.name, target.unitName, target.groupName]);
+  return normalized
+    .split(/\s+/)
+    .every((word) => haystack.includes(word) || matchesKanaReading(readings, word));
 }
 
 /**
@@ -856,6 +860,8 @@ export interface PreparedCard {
   tags: string[];
   /** Lowercased keyword haystack (keywordHaystack). */
   haystack: string;
+  /** 英語の曲名・ユニット名・グループ名の、かな検索用の読み（kanaReadingLines）。 */
+  readings: string;
 }
 
 export interface CatalogFacets {
@@ -894,6 +900,7 @@ export function buildCatalogCache(rows: CardRow[]): CatalogCache {
       out,
       hearts: out.hearts,
       tags: out.tags,
+      readings: kanaReadingLines([row.name, row.unitName, row.groupName]),
       haystack: keywordHaystack({
         name: row.name,
         cardNumber: row.cardNumber,
@@ -1093,7 +1100,8 @@ export function searchCatalog(
     // 検索対象はカード自体の情報のみ（cardMatchesKeyword 参照）。
     // 収録商品名は対象外: 「プレミアム」の部分文字列「ミア」などで
     // 無関係なカードが混ざるため。haystack はキャッシュ構築時に計算済み。
-    if (words.length > 0 && !words.every((word) => p.haystack.includes(word)))
+    if (words.length > 0 &&
+      !words.every((word) => p.haystack.includes(word) || matchesKanaReading(p.readings, word)))
       continue;
     matched.push(p);
   }

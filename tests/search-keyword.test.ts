@@ -19,6 +19,7 @@ import {
   cardMatchesKeyword,
   type KeywordSearchTarget,
 } from "../server/src/actions";
+import { unknownWordsOf } from "../server/src/kana-readings";
 import type { CatalogFixture } from "./classification";
 import catalogJson from "./fixtures/catalog.json";
 
@@ -160,5 +161,54 @@ describe("keyword search: 空白入りの名前", () => {
   test("別々の項目がつながって、無関係なカードに一致することはない", () => {
     expect(cardMatchesKeyword(you, "曜aqours")).toBe(false);
     expect(cardMatchesKeyword(you, "曜cyaron")).toBe(false);
+  });
+});
+
+describe("keyword search: 英語の名前をカタカナで検索", () => {
+  const song = (name: string) => target({ name, groupName: "Aqours", unitName: "" });
+
+  test("曲名をカタカナ・ひらがな・途中の単語から見つけられる", () => {
+    const snow = song("Snow halation");
+    for (const keyword of ["スノーハレーション", "スノー ハレーション", "すのーはれーしょん", "スノハレ", "ハレーション"]) {
+      expect(cardMatchesKeyword(snow, keyword)).toBe(true);
+    }
+    expect(cardMatchesKeyword(song("恋になりたいAQUARIUM"), "恋になりたいアクアリウム")).toBe(true);
+    expect(cardMatchesKeyword(song("MIRAI TICKET"), "ミライチケット")).toBe(true);
+    expect(cardMatchesKeyword(song("MY舞☆TONIGHT"), "マイ舞トゥナイト")).toBe(true);
+  });
+
+  test("伸ばし棒・小さい文字などの書き方の違いは気にしない", () => {
+    for (const keyword of ["ハッピーパーティートレイン", "ハッピーパーティトレイン", "ハッピパーティートレイン"]) {
+      expect(cardMatchesKeyword(song("HAPPY PARTY TRAIN"), keyword)).toBe(true);
+    }
+    for (const keyword of ["ミラクルウェーブ", "ミラクルウェイブ"]) {
+      expect(cardMatchesKeyword(song("MIRACLE WAVE"), keyword)).toBe(true);
+    }
+  });
+
+  test("ユニット名・グループ名もカタカナで見つけられる", () => {
+    const you = target({ name: "渡辺 曜", groupName: "Aqours", unitName: "CYaRon！" });
+    expect(cardMatchesKeyword(you, "シャロン")).toBe(true);
+    expect(cardMatchesKeyword(you, "アクア 渡辺曜")).toBe(true);
+    expect(cardMatchesKeyword(target(), "ミューズ")).toBe(true);
+    expect(cardMatchesKeyword(target(), "アクア")).toBe(false);
+  });
+
+  test("単語の途中や1文字では一致させない（無関係なカードを混ぜない）", () => {
+    expect(cardMatchesKeyword(song("Snow halation"), "レーション")).toBe(false);
+    expect(cardMatchesKeyword(song("Snow halation"), "ス")).toBe(false);
+    expect(cardMatchesKeyword(target({ unitName: "KALEIDOSCORE" }), "スコア")).toBe(false);
+  });
+
+  test("登録済みの単語だけでできた新しい曲名も見つけられる", () => {
+    expect(cardMatchesKeyword(song("Dream Party Night"), "ドリームパーティーナイト")).toBe(true);
+    expect(cardMatchesKeyword(song("Xyzzy Party"), "パーティー")).toBe(true);
+  });
+
+  test("テスト用カタログの英語名は、すべて読みが登録されている", () => {
+    const missing = catalog.cards
+      .filter((c) => c.kind !== "エネルギー")
+      .flatMap((c) => [c.name, c.unitName, c.groupName].flatMap(unknownWordsOf));
+    expect([...new Set(missing)]).toEqual([]);
   });
 });
