@@ -54,6 +54,20 @@ describe("エディターモード", () => {
     expect(g.players[0].deck.length).toBe(55);
   });
 
+  test("まとめてメンバーの下に置ける。ステージの中で動かすと、下のカードも一緒に動く", () => {
+    const { g, member, red, blank } = newEditor();
+    const holder = uidOf(g, member);
+    engine.editorPlace(g, holder, { kind: "stage", area: 0 });
+    const uids = [uidOf(g, red), uidOf(g, blank)];
+    engine.editorPlaceMany(g, uids, { kind: "under", area: 0 });
+    expect(g.players[0].stage[0]?.underCards?.map((c) => c.uid)).toEqual(uids);
+    expect(g.players[0].deck.length).toBe(57);
+    engine.editorPlace(g, holder, { kind: "stage", area: 2 });
+    expect(g.players[0].stage[0]).toBeNull();
+    expect(g.players[0].stage[2]?.underCards?.map((c) => c.uid)).toEqual(uids);
+    expect(g.players[0].deck.length).toBe(57);
+  });
+
   test("ステージに置き直すと入れ替え、居たメンバーと下のカードは未配置へ", () => {
     const { g, member, blank } = newEditor();
     const a = uidOf(g, member);

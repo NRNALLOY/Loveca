@@ -18540,6 +18540,13 @@ function editorPlace(g: SoloGame, uid: number, dest: EditorSpot) {
     if (!holder) throw new Error("下に置くには、先にそのエリアへメンバーを置いてください");
     if (holder.uid === uid) throw new Error("メンバー自身を自分の下には置けません");
   }
+  // ステージの中で移動するときは、下に仕込んだカードも一緒に動かす。
+  let carried: PlayCard[] = [];
+  if (from.kind === "stage" && dest.kind === "stage") {
+    const mover = p.stage[from.area];
+    carried = mover?.underCards ?? [];
+    if (mover) mover.underCards = [];
+  }
   const card = editorTake(g, uid);
   if (!card) throw new Error("カードが見つかりません");
   switch (dest.kind) {
@@ -18565,7 +18572,9 @@ function editorPlace(g: SoloGame, uid: number, dest: EditorSpot) {
         const old = editorTake(g, existing.uid);
         if (old) editorReturnToDeck(g, old);
       }
-      p.stage[dest.area] = editorNewMember(card);
+      const placed = editorNewMember(card);
+      if (carried.length > 0) placed.underCards = carried;
+      p.stage[dest.area] = placed;
       return;
     }
     case "under": {
@@ -19363,7 +19372,10 @@ function SoloPlay({
   const [edSummaryOpen, setEdSummaryOpen] = useState(false);
   // エールで結果が変わる効果があるときの、成功率のシミュレーション（裏で少しずつ回す）。
   const [edAutoSim, setEdAutoSim] = useState<{ key: string; summary: CheerSummary; done: boolean } | null>(null);
-  const [edSwap, setEdSwap] = useState<{ uid: number; area: number } | null>(null);
+  // uids: まとめて置こうとしているカード（1枚だけのときは省略）。
+  const [edSwap, setEdSwap] = useState<{ uid: number; area: number; uids?: number[] } | null>(null);
+  // メンバーの下に仕込むカードを選ぶ画面（対象のエリア）。
+  const [edUnderArea, setEdUnderArea] = useState<number | null>(null);
   const [edDeckOpen, setEdDeckOpen] = useState(false);
   const [edDeckPicks, setEdDeckPicks] = useState<number[]>([]);
   const [edMillCount, setEdMillCount] = useState(1);
@@ -24429,11 +24441,10 @@ function SoloPlay({
                         onClick={() => {
                           if (
                             !edMultiKeyRef.current &&
-                            edSels.length === 1 &&
                             edSel !== null &&
-                            edSel !== m.uid
+                            !edSels.includes(m.uid)
                           ) {
-                            setEdSwap({ uid: edSel, area });
+                            setEdSwap({ uid: edSel, area, uids: edSels.length > 1 ? [...edSels] : undefined });
                             return;
                           }
                           editorTapCard(m.uid, { kind: "stage", area });
@@ -24834,6 +24845,69 @@ function SoloPlay({
         </>
       );
     // 数値の小窓（メンバー: ハート・ブレードの補正／ライブ: 必要ハート）。
+    const underHolder = edUnderArea !== null ? p.stage[edUnderArea] : null;
+    if (edUnderArea !== null && underHolder) {
+      const area = edUnderArea;
+      const under = underHolder.underCards ?? [];
+      const byNumber = (a: PlayCard, b: PlayCard) => a.card.cardNumber.localeCompare(b.card.cardNumber);
+      // 同じカードはまとめて「あと何枚」で出し、押すたびに1枚ずつ仕込む。
+      const groupsOf = (list: PlayCard[]) => {
+        const map = new Map<number, PlayCard[]>();
+        for (const c of [...list].sort(byNumber)) map.set(c.card.id, [...(map.get(c.card.id) ?? []), c]);
+        return [...map.values()];
+      };
+      const pickList = (label: string, list: PlayCard[]) =>
+        list.length > 0 && (
+          <>
+            <p className="mt-3 text-xs font-black">{label}</p>
+            <div className="mt-1 flex flex-wrap gap-1.5" aria-label={label}>
+              {groupsOf(list).map((cards) => {
+                const c = cards[cards.length - 1] as PlayCard;
+                return (
+                  <div key={c.card.id} className="relative h-[112px] w-[80px] shrink-0 [container-type:size]">
+                    <SoloCardTile
+                      fill
+                      card={c.card}
+                      badge={`×${cards.length}`}
+                      label={`${c.card.name}を下に仕込む（あと${cards.length}枚）`}
+                      onClick={() => apply((x) => editorPlace(x, c.uid, { kind: "under", area }))}
+                      onLongPress={() => onOpenCard(c.card.id)}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        );
+      const close = () => setEdUnderArea(null);
+      return sheetFrame(`「${underHolder.card.name}」の下に仕込む`, close, (
+        <>
+          <p className="mt-1 text-xs font-black">仕込んだカード {under.length}枚（押すと未配置に戻る）</p>
+          <div className="mt-1 flex min-h-[84px] flex-wrap gap-1.5 border border-[var(--cyan)] bg-white p-1.5" aria-label="仕込んだカード">
+            {under.map((c) => (
+              <div key={c.uid} className="relative h-[84px] w-[60px] shrink-0 [container-type:size]">
+                <SoloCardTile
+                  fill
+                  card={c.card}
+                  label={`仕込んだ${c.card.name}を未配置に戻す`}
+                  onClick={() => apply((x) => editorPlace(x, c.uid, { kind: "unplaced" }))}
+                  onLongPress={() => onOpenCard(c.card.id)}
+                />
+              </div>
+            ))}
+            {under.length === 0 && (
+              <p className="self-center px-2 text-xs text-[var(--dim)]">下のカードを押すと、1枚ずつ入ります</p>
+            )}
+          </div>
+          {pickList("未配置から", p.deck)}
+          {pickList("控え室から", p.waiting)}
+          {pickList("手札から", p.hand)}
+          <button type="button" className="sticky bottom-0 mt-3 min-h-11 w-full bg-[var(--surface2)] font-black" onClick={close}>
+            決定
+          </button>
+        </>
+      ));
+    }
     if (edStatsUid !== null) {
       const area = p.stage.findIndex((m) => m?.uid === edStatsUid);
       const member = area >= 0 ? p.stage[area] : null;
@@ -24915,6 +24989,13 @@ function SoloPlay({
                 補正を元に戻す
               </button>
               {moveButton}
+              <button
+                type="button"
+                className="min-h-11 flex-1 border border-[var(--border)] bg-white px-3 text-sm font-black"
+                onClick={() => setEdUnderArea(area)}
+              >
+                下に仕込む{(member.underCards?.length ?? 0) > 0 ? `（いま${member.underCards?.length}枚）` : ""}
+              </button>
             </div>
             {!edOddsHidden && (
               <p className="mt-3 text-sm font-black">
@@ -25228,6 +25309,38 @@ function SoloPlay({
     const swap = edSwap;
     const swapHolder = swap ? p.stage[swap.area] : null;
     const swapCard = swap ? editorCardOf(g, swap.uid) : null;
+    if (swap && swapHolder && swap.uids && swap.uids.length > 1) {
+      const uids = swap.uids;
+      const place = (dest: EditorSpot) => {
+        if (!apply((x) => editorPlaceMany(x, uids, dest))) return;
+        setEdSels([]);
+        setEdSwap(null);
+      };
+      return sheetFrame(`${AREA_NAMES[swap.area]}に置く`, () => setEdSwap(null), (
+        <div className="mt-2 space-y-2">
+          <p className="text-sm leading-relaxed">
+            選んだ{uids.length}枚を、{AREA_NAMES[swap.area]}の「{swapHolder.card.name}」とどうしますか？
+          </p>
+          <button
+            type="button"
+            className="min-h-12 w-full bg-[var(--accent)] px-3 font-black text-[var(--on-accent)]"
+            onClick={() => place({ kind: "under", area: swap.area })}
+          >
+            {uids.length}枚ともこのメンバーの下に置く
+          </button>
+          <button
+            type="button"
+            className="min-h-12 w-full border border-[var(--border)] bg-white px-3 font-black"
+            onClick={() => place({ kind: "stage", area: swap.area })}
+          >
+            空いている枠に並べる
+          </button>
+          <button type="button" className="min-h-11 w-full bg-[var(--surface2)] font-black" onClick={() => setEdSwap(null)}>
+            やめる
+          </button>
+        </div>
+      ));
+    }
     if (swap && swapHolder && swapCard) {
       return sheetFrame(`${AREA_NAMES[swap.area]}に置く`, () => setEdSwap(null), (
         <div className="mt-2 space-y-2">
@@ -25507,6 +25620,11 @@ function SoloPlay({
         // 選んでいるカードの1枚をドラッグしたときは、選んだカードをまとめて動かす。
         const group = edSelsRef.current.includes(source.uid) && edSelsRef.current.length > 1 ? [...edSelsRef.current] : null;
         setEdSel(null);
+        const groupHolder = group && area !== null ? g.players[0].stage[area] : null;
+        if (group && area !== null && groupHolder && !group.includes(groupHolder.uid)) {
+          setEdSwap({ uid: source.uid, area, uids: group });
+          return;
+        }
         if (group) {
           const dest: EditorSpot =
             area !== null
